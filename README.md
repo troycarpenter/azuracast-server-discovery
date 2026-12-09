@@ -33,6 +33,44 @@ npm test
 
 Set `PORT` to change the listening port.
 
+## Run with Docker Compose
+
+The repository includes a reference [`compose.yaml`](compose.yaml) for running the utility in Docker. The Compose file is intentionally designed to live **one directory above the cloned repository**, because it bind-mounts the repository directory into the container at `/app`.
+
+Arrange the deployment directory like this:
+
+```text
+azuracast-discover/
+├── compose.yaml
+└── azuracast-server-discovery/
+    ├── server.js
+    ├── package.json
+    └── ...
+```
+
+Clone the repository into the expected subdirectory, then copy the Compose file from the repository to its parent directory:
+
+```sh
+mkdir -p azuracast-discover
+cd azuracast-discover
+git clone https://github.com/troycarpenter/azuracast-server-discovery.git
+cp azuracast-server-discovery/compose.yaml ./compose.yaml
+docker compose up -d
+```
+
+The service listens on container port `3000` and publishes it on host port `3010`. Open `http://localhost:3010` on the Docker host, or replace `localhost` with the host's name or address when accessing it from another machine.
+
+Useful management commands, run from the directory containing the parent-level `compose.yaml`:
+
+```sh
+docker compose logs -f discovery
+docker compose restart discovery
+docker compose stop
+docker compose up -d
+```
+
+The bind mount is read-only, and the container runs as the unprivileged `node` user with a read-only root filesystem, a temporary filesystem for `/tmp`, dropped Linux capabilities, and `no-new-privileges`. The Compose file is a starting point; adapt the published port and your reverse-proxy configuration to your environment. If you update the repository's Compose file, copy the updated file to the parent deployment directory before recreating or restarting the service.
+
 ## Safety limits
 
 The server only accepts HTTP(S) targets, rejects credentials in URLs, validates resolved addresses against private/reserved ranges, revalidates every redirect, limits redirects and response size, and applies request timeouts. This is an initial SSRF mitigation layer, not a substitute for network-level egress restrictions when the utility is deployed publicly.
