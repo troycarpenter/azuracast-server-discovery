@@ -11,6 +11,10 @@ const REQUEST_TIMEOUT_MS = 9000;
 const MAX_REDIRECTS = 4;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
+function trace(requestId, message, details = {}) {
+  console.log(`[discovery:${requestId}] ${message}`, Object.keys(details).length ? JSON.stringify(details) : '');
+}
+
 function isPrivateIp(address) {
   const version = net.isIP(address);
   if (version === 4) {
@@ -220,7 +224,10 @@ async function verifyCandidate(candidate, allowPrivateNetwork = false) {
   }
 }
 
-async function discover(input, options = {}) {
+async function discover(input, options = {}, requestId = 'unknown') {
+  const log = (message, details = {}) => trace(requestId, message, details);
+  const startedAt = Date.now();
+  log('Discovery started', { input, allowPrivateNetwork: options.allowPrivateNetwork === true });
   const allowPrivateNetwork = options.allowPrivateNetwork === true;
   let inputUrl;
   try { inputUrl = new URL(input); } catch { throw new Error('Enter a complete URL, including https:// or http://.'); }
@@ -232,7 +239,9 @@ async function discover(input, options = {}) {
   let pageHtml = '';
   let pageUrl = inputUrl;
   try {
+    log('Fetching submitted page', { url: inputUrl.origin + inputUrl.pathname });
     const page = await safeGet(inputUrl, 0, allowPrivateNetwork);
+    log('Submitted page response received', { status: page.status, finalUrl: page.finalUrl, bytes: Buffer.byteLength(page.body) });
     if (page.status >= 200 && page.status < 400) {
       pageHtml = page.body;
       pageUrl = new URL(page.finalUrl);
@@ -241,27 +250,38 @@ async function discover(input, options = {}) {
       findings.push('The supplied URL did not return a successful page response; checking its host and URL for a public API.');
     }
   } catch (error) {
+    log('Submitted page fetch failed', { error: error.message });
     findings.push('Could not read the supplied page: ' + error.message);
   }
 
   let references = extractReferences(pageHtml, pageUrl);
+  log('Page reference extraction complete', { references: references.length, playerResources: references.filter(ref => ref.resource).length });
   const resourceRefs = references.filter(ref => ref.resource).slice(0, 8);
   for (const ref of resourceRefs) {
     try {
+      log('Fetching referenced resource', { url: ref.url.origin + ref.url.pathname });
       const response = await safeGet(ref.url, 0, allowPrivateNetwork);
+      log('Referenced resource response received', { status: response.status, bytes: Buffer.byteLength(response.body) });
       if (response.status >= 200 && response.status < 400) {
         references = references.concat(extractReferences(response.body, ref.url));
         findings.push('Inspected a referenced player or JavaScript resource.');
       }
-    } catch { /* A single inaccessible asset should not stop discovery. */ }
+    } catch (error) {
+      log('Referenced resource fetch failed', { error: error.message });
+      /* A single inaccessible asset should not stop discovery. */
+    }
   }
 
   const candidates = candidateOrigins(pageUrl, references);
+  log('Candidate server origins identified', { count: candidates.length, candidates: candidates.map(candidate => candidate.origin) });
   const verified = [];
   for (const candidate of candidates.slice(0, 12)) {
+    log('Verifying candidate AzuraCast API', { origin: candidate.origin });
     const result = await verifyCandidate(candidate, allowPrivateNetwork);
+    log('Candidate verification finished', { origin: candidate.origin, verified: Boolean(result), stationCount: result?.stations.length || 0 });
     if (result) verified.push(result);
   }
+  log('Discovery checks complete', { verifiedCandidates: verified.length, elapsedMs: Date.now() - startedAt });
 
   if (verified.length) {
     verified.sort((a, b) => b.stations.length - a.stations.length);
@@ -332,7 +352,14 @@ function serveStatic(req, res) {
   return true;
 }
 
+let requestSequence = 0;
+
 const server = http.createServer(async (req, res) => {
+  const requestId = `${Date.now().toString(36)}-${++requestSequence}`;
+  const requestStartedAt = Date.now();
+  trace(requestId, 'HTTP request received', { method: req.method, url: req.url });
+  res.on('finish', () => trace(requestId, 'HTTP response sent', { status: res.statusCode, elapsedMs: Date.now() - requestStartedAt }));
+
   if (req.method === 'POST' && req.url === '/api/discover') {
     let body = '';
     req.on('data', chunk => {
@@ -340,20 +367,27 @@ const server = http.createServer(async (req, res) => {
       if (body.length > 4096) req.destroy();
     });
     req.on('end', async () => {
+      trace(requestId, 'Discovery POST body received', { bytes: Buffer.byteLength(body) });
       try {
         const input = JSON.parse(body);
         if (!input || typeof input.url !== 'string' || input.url.length > 2048) {
           return sendJson(res, 400, { error: 'Provide a URL no longer than 2,048 characters.' });
         }
-        const result = await discover(input.url, { allowPrivateNetwork: input.allowPrivateNetwork === true });
+        trace(requestId, 'Discovery input accepted', { url: input.url, allowPrivateNetwork: input.allowPrivateNetwork === true });
+        const result = await discover(input.url, { allowPrivateNetwork: input.allowPrivateNetwork === true }, requestId);
+        trace(requestId, 'Returning discovery result', { status: result.status, stationCount: result.stationCount });
         sendJson(res, 200, result);
       } catch (error) {
-        sendJson(res, 400, { error: error.message || 'Unable to process that URL.' });
+        trace(requestId, 'Request failed', { error: error.stack || error.message });
+        if (!res.headersSent) sendJson(res, 400, { error: error.message || 'Unable to process that URL.' });
       }
     });
     return;
   }
-  if (req.method === 'GET' && serveStatic(req, res)) return;
+  if (req.method === 'GET' && serveStatic(req, res)) {
+    trace(requestId, 'Static asset request handled');
+    return;
+  }
   res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
   res.end('Not found');
 });
