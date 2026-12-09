@@ -1,5 +1,5 @@
 const form = document.querySelector('#discover-form');
-const input = document.querySelector('#station-url');
+const input = document.querySelector('#station-url');\nconst allowPrivateNetwork = document.querySelector('#allow-private-network');
 const button = document.querySelector('#discover-button');
 const result = document.querySelector('#result');
 
@@ -70,7 +70,7 @@ form.addEventListener('submit', async event => {
     const response = await fetch('/api/discover', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url: input.value.trim() })
+      body: JSON.stringify({ url: input.value.trim(), allowPrivateNetwork: allowPrivateNetwork.checked })
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'The lookup could not be completed.');

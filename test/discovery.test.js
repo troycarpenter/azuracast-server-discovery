@@ -1,12 +1,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isPublicIp, parseNowPlaying, extractReferences, candidateOrigins } = require('../server');
+const { isPublicIp, isPrivateIp, parseNowPlaying, extractReferences, candidateOrigins } = require('../server');
 
 test('rejects private and reserved IPv4 ranges', () => {
   for (const ip of ['10.0.0.1', '127.0.0.1', '169.254.1.2', '172.20.0.1', '192.168.1.1', '224.0.0.1']) {
     assert.equal(isPublicIp(ip), false, ip);
   }
   assert.equal(isPublicIp('8.8.8.8'), true);
+});
+
+test('identifies private LAN addresses separately from loopback and reserved addresses', () => {
+  for (const ip of ['10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.1.1', 'fc00::1', 'fd12:3456::1']) {
+    assert.equal(isPrivateIp(ip), true, ip);
+  }
+  for (const ip of ['8.8.8.8', '127.0.0.1', '169.254.1.1', '172.32.0.1', '192.0.2.1', 'fe80::1', '::1']) {
+    assert.equal(isPrivateIp(ip), false, ip);
+  }
 });
 
 test('rejects local IPv6 and accepts a public IPv6 address', () => {

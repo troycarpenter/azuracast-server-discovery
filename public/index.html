@@ -12,8 +12,8 @@
   <main class="shell">
     <header class="intro">
       <div class="eyebrow">RADIO SERVER LOOKUP</div>
-      <h1>Find the AzuraCast server behind a player.</h1>
-      <p>Enter a station website, listening page, embedded player, or direct stream URL. Discovery checks the page and its player resources, then verifies any candidate against the public AzuraCast API.</p>
+      <h1>Find the AzuraCast server URL for your Dashboard.</h1>
+      <p>Enter a station website, listening page, embedded player, or direct stream URL to find the server URL for your AzuraCast Dashboard configuration.</p>
     </header>
 
     <section class="lookup panel" aria-labelledby="lookup-title">
@@ -24,15 +24,19 @@
           <input id="station-url" name="url" type="url" placeholder="https://example.com/listen" autocomplete="url" required>
           <button id="discover-button" type="submit">Find server</button>
         </div>
+        <label class="private-network-option" for="allow-private-network">
+          <input id="allow-private-network" name="allowPrivateNetwork" type="checkbox">
+          Allow private LAN addresses (testing only)
+        </label>
       </form>
-      <p class="hint">The lookup is read-only. It does not connect to or play the audio stream.</p>
+      <p class="hint">The lookup is read-only. It does not connect to or play the audio stream. Leave private-network access unchecked unless you are testing a server on your own LAN.</p>
     </section>
 
     <section id="result" class="result" aria-live="polite" hidden></section>
 
     <footer>
       <span>First-pass discovery prototype</span>
-      <span>Only publicly exposed station information is shown.</span>
+      <span>Only station information exposed by the server is shown.</span>
     </footer>
   </main>
 </body>

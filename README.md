@@ -1,6 +1,6 @@
 # AzuraCast Server Discovery
 
-A small web utility that accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the public base URL of the AzuraCast installation behind it.
+A small web utility for people who run the AzuraCast Dashboard. It accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the AzuraCast server base URL to use in the Dashboard configuration file. It is a configuration helper, not a public radio directory.
 
 ## First-pass behavior
 
@@ -8,7 +8,7 @@ A small web utility that accepts a station website, listening page, embedded pla
 2. Inspects immediately referenced player, iframe, and JavaScript resources.
 3. Looks for AzuraCast-style API and player endpoints, including references on a different hostname from the website.
 4. Checks candidate hosts using the public `/api/nowplaying` endpoint.
-5. Returns the verified server origin and a concise list of publicly exposed stations.
+5. Returns the verified server origin and a concise list of stations exposed by the API.
 
 A stream URL by itself is not considered proof of an AzuraCast installation. If a stream is found but the API cannot be verified, the result is reported as unconfirmed. Station enumeration is supplementary; private stations are not exposed or probed.
 
@@ -44,4 +44,4 @@ The server only accepts HTTP(S) targets, rejects credentials in URLs, validates 
 - The initial verifier expects the public AzuraCast `/api/nowplaying` endpoint. Installations that intentionally disable that endpoint may not be confirmed.
 - It does not attempt to identify the physical origin behind a reverse proxy or CDN. The public server URL is the useful result for Dashboard configuration.
 
-The project is a discovery prototype, not a general-purpose radio directory or stream player.
+The project is a Dashboard configuration helper, not a general-purpose radio directory or stream player.

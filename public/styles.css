@@ -21,6 +21,8 @@ input:focus { border-color: #83b8f4; box-shadow: 0 0 0 3px rgba(93, 157, 231, .1
 button { border: 0; border-radius: 9px; padding: 0 22px; background: #8dbcf0; color: #102033; font: inherit; font-weight: 750; cursor: pointer; }
 button:hover { background: #b0d3fa; }
 button:disabled { opacity: .6; cursor: wait; }
+.private-network-option { display: flex; align-items: center; gap: 10px; margin-top: 16px; color: #c1cede; font-size: .9rem; cursor: pointer; }
+.private-network-option input { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: #8dbcf0; }
 .hint { margin: 13px 0 0; color: #8fa0b5; font-size: .86rem; }
 .result { margin-top: 22px; }
 .result-card { padding: 24px; }

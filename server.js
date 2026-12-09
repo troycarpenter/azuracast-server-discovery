@@ -11,6 +11,22 @@ const REQUEST_TIMEOUT_MS = 9000;
 const MAX_REDIRECTS = 4;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
+function isPrivateIp(address) {
+  const version = net.isIP(address);
+  if (version === 4) {
+    const [a, b] = address.split('.').map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168);
+  }
+  if (version === 6) {
+    const normalized = address.toLowerCase().split('%')[0];
+    const mapped = normalized.match(/^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$/);
+    if (mapped) return isPrivateIp(mapped[1]);
+    return normalized.startsWith('fc') || normalized.startsWith('fd');
+  }
+  return false;
+}
+
 function isPublicIp(address) {
   const version = net.isIP(address);
   if (version === 4) {
@@ -37,13 +53,13 @@ function isPublicIp(address) {
   return false;
 }
 
-async function resolvePublicAddresses(hostname) {
+async function resolvePublicAddresses(hostname, allowPrivateNetwork = false) {
   if (net.isIP(hostname)) {
-    if (!isPublicIp(hostname)) throw new Error('Private or reserved network addresses are not allowed.');
+    if (!isPublicIp(hostname) && !(allowPrivateNetwork && isPrivateIp(hostname))) throw new Error('Private or reserved network addresses are not allowed.');
     return [{ address: hostname, family: net.isIP(hostname) }];
   }
   const addresses = await dns.lookup(hostname, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
+  if (!addresses.length || addresses.some(item => !isPublicIp(item.address) && !(allowPrivateNetwork && isPrivateIp(item.address)))) {
     throw new Error('The hostname resolves to a private or reserved network address.');
   }
   return addresses;
@@ -92,16 +108,16 @@ function requestOnce(url, addresses) {
   });
 }
 
-async function safeGet(input, redirects = 0) {
+async function safeGet(input, redirects = 0, allowPrivateNetwork = false) {
   const url = input instanceof URL ? input : new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only HTTP and HTTPS URLs can be inspected.');
   if (url.username || url.password) throw new Error('URLs containing credentials are not allowed.');
   if (redirects > MAX_REDIRECTS) throw new Error('Too many redirects.');
-  const addresses = await resolvePublicAddresses(url.hostname);
+  const addresses = await resolvePublicAddresses(url.hostname, allowPrivateNetwork);
   const response = await requestOnce(url, addresses);
   if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.location) {
     const next = new URL(response.headers.location, url);
-    return safeGet(next, redirects + 1);
+    return safeGet(next, redirects + 1, allowPrivateNetwork);
   }
   return { ...response, finalUrl: url.href };
 }
@@ -189,10 +205,10 @@ function candidateOrigins(inputUrl, references) {
   return [...candidates.values()].map(item => ({ ...item, evidence: [...item.evidence] }));
 }
 
-async function verifyCandidate(candidate) {
+async function verifyCandidate(candidate, allowPrivateNetwork = false) {
   const endpoint = new URL('/api/nowplaying', candidate.origin);
   try {
-    const response = await safeGet(endpoint);
+    const response = await safeGet(endpoint, 0, allowPrivateNetwork);
     if (response.status < 200 || response.status >= 300) return null;
     let payload;
     try { payload = JSON.parse(response.body); } catch { return null; }
@@ -204,7 +220,7 @@ async function verifyCandidate(candidate) {
   }
 }
 
-async function discover(input) {
+async function discover(input, options = {}) {\n  const allowPrivateNetwork = options.allowPrivateNetwork === true;
   let inputUrl;
   try { inputUrl = new URL(input); } catch { throw new Error('Enter a complete URL, including https:// or http://.'); }
   if (!['http:', 'https:'].includes(inputUrl.protocol)) throw new Error('Only HTTP and HTTPS URLs are supported.');
@@ -214,7 +230,7 @@ async function discover(input) {
   let pageHtml = '';
   let pageUrl = inputUrl;
   try {
-    const page = await safeGet(inputUrl);
+    const page = await safeGet(inputUrl, 0, allowPrivateNetwork);
     if (page.status >= 200 && page.status < 400) {
       pageHtml = page.body;
       pageUrl = new URL(page.finalUrl);
@@ -230,7 +246,7 @@ async function discover(input) {
   const resourceRefs = references.filter(ref => ref.resource).slice(0, 8);
   for (const ref of resourceRefs) {
     try {
-      const response = await safeGet(ref.url);
+      const response = await safeGet(ref.url, 0, allowPrivateNetwork);
       if (response.status >= 200 && response.status < 400) {
         references = references.concat(extractReferences(response.body, ref.url));
         findings.push('Inspected a referenced player or JavaScript resource.');
@@ -241,7 +257,7 @@ async function discover(input) {
   const candidates = candidateOrigins(pageUrl, references);
   const verified = [];
   for (const candidate of candidates.slice(0, 12)) {
-    const result = await verifyCandidate(candidate);
+    const result = await verifyCandidate(candidate, allowPrivateNetwork);
     if (result) verified.push(result);
   }
 
@@ -327,7 +343,7 @@ const server = http.createServer(async (req, res) => {
         if (!input || typeof input.url !== 'string' || input.url.length > 2048) {
           return sendJson(res, 400, { error: 'Provide a URL no longer than 2,048 characters.' });
         }
-        const result = await discover(input.url);
+        const result = await discover(input.url, { allowPrivateNetwork: input.allowPrivateNetwork === true });
         sendJson(res, 200, result);
       } catch (error) {
         sendJson(res, 400, { error: error.message || 'Unable to process that URL.' });
