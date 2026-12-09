@@ -35,7 +35,7 @@ Set `PORT` to change the listening port.
 
 ## Run with Docker Compose
 
-The repository includes a reference [`compose.yaml`](compose.yaml) for running the utility in Docker. The Compose file is intentionally designed to live **one directory above the cloned repository**, because it bind-mounts the repository directory into the container at `/app`.
+The repository includes a reference [`compose.yaml.example`](compose.yaml.example) for running the utility in Docker. The Compose file is intentionally designed to live **one directory above the cloned repository**, because it bind-mounts the repository directory into the container at `/app`.
 
 Arrange the deployment directory like this:
 
@@ -54,7 +54,7 @@ Clone the repository into the expected subdirectory, then copy the Compose file 
 mkdir -p azuracast-discover
 cd azuracast-discover
 git clone https://github.com/troycarpenter/azuracast-server-discovery.git
-cp azuracast-server-discovery/compose.yaml ./compose.yaml
+cp azuracast-server-discovery/compose.yaml.example ./compose.yaml
 docker compose up -d
 ```
 
@@ -69,7 +69,7 @@ docker compose stop
 docker compose up -d
 ```
 
-The bind mount is read-only, and the container runs as the unprivileged `node` user with a read-only root filesystem, a temporary filesystem for `/tmp`, dropped Linux capabilities, and `no-new-privileges`. The Compose file is a starting point; adapt the published port and your reverse-proxy configuration to your environment. If you update the repository's Compose file, copy the updated file to the parent deployment directory before recreating or restarting the service.
+The bind mount is read-only, and the container runs as the unprivileged `node` user with a read-only root filesystem, a temporary filesystem for `/tmp`, dropped Linux capabilities, and `no-new-privileges`. The Compose file is a starting point; adapt the published port and your reverse-proxy configuration to your environment. If you update the repository's `compose.yaml.example`, copy it to the parent deployment directory as `compose.yaml` before recreating or restarting the service.
 
 ## Safety limits
 
