@@ -149,7 +149,7 @@ function extractReferences(html, pageUrl) {
   let match;
   while ((match = attr.exec(html))) add(match[1]);
 
-  const absolute = /https?:\\?\/\\?\/[^\s"'<>\\]+/gi;
+  const absolute = /https?:\\?\/\\?\/[^\s"'<>\\\x60]+/gi;
   const absoluteUrls = [];
   while ((match = absolute.exec(html))) {
     const raw = match[0].replace(/\\\//g, '/').replace(/[),;]+$/, '');
