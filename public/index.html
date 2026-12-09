@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <title>AzuraCast Server Discovery</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="intro">
+      <div class="eyebrow">RADIO SERVER LOOKUP</div>
+      <h1>Find the AzuraCast server behind a player.</h1>
+      <p>Enter a station website, listening page, embedded player, or direct stream URL. Discovery checks the page and its player resources, then verifies any candidate against the public AzuraCast API.</p>
+    </header>
+
+    <section class="lookup panel" aria-labelledby="lookup-title">
+      <h2 id="lookup-title">Station or player URL</h2>
+      <form id="discover-form">
+        <label class="sr-only" for="station-url">Website, player, or stream URL</label>
+        <div class="input-row">
+          <input id="station-url" name="url" type="url" placeholder="https://example.com/listen" autocomplete="url" required>
+          <button id="discover-button" type="submit">Find server</button>
+        </div>
+      </form>
+      <p class="hint">The lookup is read-only. It does not connect to or play the audio stream.</p>
+    </section>
+
+    <section id="result" class="result" aria-live="polite" hidden></section>
+
+    <footer>
+      <span>First-pass discovery prototype</span>
+      <span>Only publicly exposed station information is shown.</span>
+    </footer>
+  </main>
+</body>
+</html>
