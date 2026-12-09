@@ -145,6 +145,7 @@ function parseNowPlaying(payload) {
   }
   if (data && !Array.isArray(data) && Array.isArray(data.stations)) data = data.stations;
   if (!Array.isArray(data)) data = [data];
+  if (data.length === 0) return [];
   const stations = data.map(item => {
     const station = item && (item.station || item);
     if (!station || typeof station !== 'object' || !station.name || !station.shortcode) return null;
