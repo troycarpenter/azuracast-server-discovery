@@ -20,7 +20,7 @@ function isPrivateIp(address) {
   }
   if (version === 6) {
     const normalized = address.toLowerCase().split('%')[0];
-    const mapped = normalized.match(/^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$/);
+    const mapped = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return isPrivateIp(mapped[1]);
     return normalized.startsWith('fc') || normalized.startsWith('fd');
   }
@@ -220,13 +220,15 @@ async function verifyCandidate(candidate, allowPrivateNetwork = false) {
   }
 }
 
-async function discover(input, options = {}) {\n  const allowPrivateNetwork = options.allowPrivateNetwork === true;
+async function discover(input, options = {}) {
+  const allowPrivateNetwork = options.allowPrivateNetwork === true;
   let inputUrl;
   try { inputUrl = new URL(input); } catch { throw new Error('Enter a complete URL, including https:// or http://.'); }
   if (!['http:', 'https:'].includes(inputUrl.protocol)) throw new Error('Only HTTP and HTTPS URLs are supported.');
   if (inputUrl.username || inputUrl.password) throw new Error('URLs containing credentials are not allowed.');
 
   const findings = [];
+  if (allowPrivateNetwork) findings.push('Private LAN address access was enabled for this lookup (testing only).');
   let pageHtml = '';
   let pageUrl = inputUrl;
   try {
@@ -364,6 +366,7 @@ if (require.main === module) {
 
 module.exports = {
   isPublicIp,
+  isPrivateIp,
   parseNowPlaying,
   extractReferences,
   candidateOrigins,
