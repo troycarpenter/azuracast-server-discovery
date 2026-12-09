@@ -329,6 +329,7 @@ function serveStatic(req, res) {
   const pathname = new URL(req.url, 'http://localhost').pathname;
   const routes = {
     '/': ['index.html', 'text/html; charset=utf-8'],
+    '/favicon.svg': ['../favicon.svg', 'image/svg+xml'],
     '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
     '/styles.css': ['styles.css', 'text/css; charset=utf-8']
   };
