@@ -44,4 +44,6 @@ The server only accepts HTTP(S) targets, rejects credentials in URLs, validates 
 - The initial verifier expects the public AzuraCast `/api/nowplaying` endpoint. Installations that intentionally disable that endpoint may not be confirmed.
 - It does not attempt to identify the physical origin behind a reverse proxy or CDN. The public server URL is the useful result for Dashboard configuration.
 
+See [Discovery Testing Notes](docs/TESTING.md) for manually tested stations, negative controls, and known edge cases.
+
 The project is a Dashboard configuration helper, not a general-purpose radio directory or stream player.
