@@ -1,5 +1,6 @@
 const form = document.querySelector('#discover-form');
-const input = document.querySelector('#station-url');\nconst allowPrivateNetwork = document.querySelector('#allow-private-network');
+const input = document.querySelector('#station-url');
+const allowPrivateNetwork = document.querySelector('#allow-private-network');
 const button = document.querySelector('#discover-button');
 const result = document.querySelector('#result');
 
