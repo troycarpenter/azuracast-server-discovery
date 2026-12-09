@@ -62,20 +62,25 @@ function render(data) {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  console.info('[AzuraCast discovery] Submit handler started');
   button.disabled = true;
   button.textContent = 'Checking…';
   result.hidden = true;
   result.replaceChildren();
   try {
+    console.info('[AzuraCast discovery] Sending POST /api/discover');
     const response = await fetch('/api/discover', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ url: input.value.trim(), allowPrivateNetwork: allowPrivateNetwork.checked })
     });
+    console.info('[AzuraCast discovery] Server response received', { status: response.status, ok: response.ok });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'The lookup could not be completed.');
+    console.info('[AzuraCast discovery] Rendering result', data);
     render(data);
   } catch (error) {
+    console.error('[AzuraCast discovery] Lookup failed', error);
     const card = element('div', 'result-card');
     card.append(element('p', 'error', error.message));
     result.replaceChildren(card);
