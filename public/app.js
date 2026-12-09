@@ -80,6 +80,7 @@ form.addEventListener('submit', async event => {
     if (!response.ok) throw new Error(data.error || 'The lookup could not be completed.');
     console.info('[AzuraCast discovery] Rendering result', data);
     render(data);
+    if (data.status === 'confirmed' || data.status === 'stream-found') input.value = '';
   } catch (error) {
     console.error('[AzuraCast discovery] Lookup failed', error);
     const card = element('div', 'result-card');
