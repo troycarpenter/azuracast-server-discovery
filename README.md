@@ -2,7 +2,7 @@
 
 # AzuraCast Server Discovery
 
-A small web utility for people who run the AzuraCast Dashboard. It accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the AzuraCast server base URL to use in the Dashboard configuration file. It is a configuration helper, not a public radio directory.
+A small web utility for people who run the [AzuraCast Dashboard](https://github.com/troycarpenter/azuracast-dashboard). It accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the AzuraCast server base URL to use in the Dashboard configuration file. It is a configuration helper, not a public radio directory.
 
 ## First-pass behavior
 
