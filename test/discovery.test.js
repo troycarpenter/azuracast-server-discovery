@@ -39,3 +39,14 @@ test('does not treat arbitrary audio URLs as AzuraCast proof', () => {
   const refs = extractReferences('<audio src="https://cdn.example.net/audio/live.mp3"></audio>', new URL('https://site.example/'));
   assert.equal(refs.length, 0);
 });
+
+test('accepts a valid empty public now-playing response', () => {
+  assert.deepEqual(parseNowPlaying([]), []);
+});
+
+test('finds a separately configured API origin in a player bundle', () => {
+  const bundle = "const API_ORIGIN = 'https://radio-api.example.net'; const NOWPLAYING = '/api/nowplaying_static/main.json';";
+  const refs = extractReferences(bundle, new URL('https://station.example.org/player.js'));
+  const candidates = candidateOrigins(new URL('https://station.example.org/'), refs);
+  assert.ok(candidates.some(item => item.origin === 'https://radio-api.example.net'));
+});
