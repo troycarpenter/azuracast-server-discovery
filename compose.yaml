@@ -1,0 +1,26 @@
+name: azuracast-discover
+services:
+  discovery:
+    image: node:22-bookworm-slim
+    container_name: azuracast-discover
+    working_dir: /app
+    command:
+      - node
+      - server.js
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+    ports:
+      - 3010:3000
+    volumes:
+      - ./azuracast-server-discovery:/app:ro
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+networks: {}
