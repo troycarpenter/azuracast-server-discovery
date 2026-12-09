@@ -119,7 +119,7 @@ function extractReferences(html, pageUrl) {
       if (!['http:', 'https:'].includes(url.protocol)) return;
       const pathText = url.pathname.toLowerCase();
       const useful = /api\/nowplaying|api\/live|\/listen\/|\/public\/|\.m3u8?(?:$|\?)|\.pls(?:$|\?)/i.test(url.href);
-      const resource = /\/(?:embed|player|widget)(?:\/|\?|$)/i.test(pathText) ||
+      const resource = /\/(?:embed|player|widget|public)(?:\/|\?|$)/i.test(pathText) ||
         /\.(?:js)(?:$|\?)/i.test(pathText);
       if (useful || resource) refs.set(url.href, { url, useful, resource });
     } catch { /* Ignore malformed references. */ }
@@ -130,7 +130,23 @@ function extractReferences(html, pageUrl) {
   while ((match = attr.exec(html))) add(match[1]);
 
   const absolute = /https?:\\?\/\\?\/[^\s"'<>\\]+/gi;
-  while ((match = absolute.exec(html))) add(match[0].replace(/\\\//g, '/').replace(/[),;]+$/, ''));
+  const absoluteUrls = [];
+  while ((match = absolute.exec(html))) {
+    const raw = match[0].replace(/\\\//g, '/').replace(/[),;]+$/, '');
+    absoluteUrls.push(raw);
+    add(raw);
+  }
+
+  // Player bundles may define API_ORIGIN separately from the API route.
+  if (/api\/nowplaying|api\/live|nowplaying_static/i.test(html)) {
+    for (const raw of absoluteUrls) {
+      try {
+        const url = new URL(raw);
+        if (!refs.has(url.href)) refs.set(url.href, { url, useful: true, resource: false });
+        else refs.get(url.href).useful = true;
+      } catch { /* Ignore malformed URLs. */ }
+    }
+  }
 
   const endpoint = /["']([^"']*(?:api\/nowplaying|api\/live|\/listen\/|\/public\/)[^"']*)["']/gi;
   while ((match = endpoint.exec(html))) add(match[1]);
@@ -243,8 +259,10 @@ async function discover(input) {
     };
   }
 
-  const streamFound = references.some(ref => /\/listen\//i.test(ref.url.pathname) ||
-    /\.(?:m3u8?|pls)$/i.test(ref.url.pathname));
+  const streamFound = /\/listen\//i.test(inputUrl.pathname) ||
+    /\.(?:m3u8?|pls)$/i.test(inputUrl.pathname) ||
+    references.some(ref => /\/listen\//i.test(ref.url.pathname) ||
+      /\.(?:m3u8?|pls)$/i.test(ref.url.pathname));
   return {
     status: streamFound ? 'stream-found' : 'not-found',
     serverUrl: null,
