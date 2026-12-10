@@ -254,9 +254,11 @@ function requestSseOnce(url, addresses, shortcode) {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
     let settled = false;
+    let overallTimeout;
     const finish = value => {
       if (settled) return;
       settled = true;
+      if (overallTimeout) clearTimeout(overallTimeout);
       resolve(value);
     };
     const options = {
@@ -320,11 +322,21 @@ function requestSseOnce(url, addresses, shortcode) {
       response.on('end', () => finish(null));
       response.on('error', error => { if (!settled) { settled = true; reject(error); } });
     });
+    overallTimeout = setTimeout(() => {
+      req.destroy();
+      finish(null);
+    }, REQUEST_TIMEOUT_MS);
     req.on('timeout', () => {
       req.destroy();
       finish(null);
     });
-    req.on('error', error => { if (!settled) { settled = true; reject(error); } });
+    req.on('error', error => {
+      if (!settled) {
+        settled = true;
+        if (overallTimeout) clearTimeout(overallTimeout);
+        reject(error);
+      }
+    });
     req.end();
   });
 }
