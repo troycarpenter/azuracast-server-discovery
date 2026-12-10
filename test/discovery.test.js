@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isPublicIp, isPrivateIp, parseNowPlaying, normalizeCatalog, extractReferences, candidateOrigins } = require('../server');
+const { isPublicIp, isPrivateIp, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins } = require('../server');
 
 
 test('normalizes catalog groups without deriving or probing station server URLs', () => {
@@ -98,8 +98,62 @@ test('extracts API origins from minified template-literal player bundles', () =>
   assert.ok(candidates.some(item => item.origin === 'https://radio-api.example.net'));
 });
 
-test('accepts a valid empty public now-playing response', () => {
-  assert.deepEqual(parseNowPlaying([]), []);
+test('does not treat an empty now-playing response as proof of an AzuraCast server', () => {
+  assert.equal(parseNowPlaying([]), null);
+});
+
+test('extracts station shortcodes from public player paths and SSE subscription parameters', () => {
+  const playerUrl = new URL('https://radio.example.net/public/multiverse');
+  assert.deepEqual(extractStationShortcodes(playerUrl, []), ['multiverse']);
+
+  const sseUrl = new URL('https://radio.example.net/api/live/nowplaying/sse');
+  sseUrl.searchParams.set('cf_connect', JSON.stringify({
+    subs: { 'station:ambient_1': { recover: true } }
+  }));
+  assert.deepEqual(extractStationShortcodes(sseUrl, []), ['ambient_1']);
+});
+
+test('parses a public AzuraCast SSE publication for the requested station', () => {
+  const payload = {
+    connect: {
+      subs: {
+        'station:multiverse': {
+          publications: [{
+            data: {
+              np: {
+                station: { name: 'Multiverse Radio', shortcode: 'multiverse', is_public: true },
+                is_online: true
+              }
+            }
+          }]
+        }
+      }
+    }
+  };
+  assert.deepEqual(parseSseNowPlaying(payload, 'multiverse'), [
+    { name: 'Multiverse Radio', shortcode: 'multiverse', isOnline: true }
+  ]);
+  assert.equal(parseSseNowPlaying(payload, 'another-station'), null);
+});
+
+test('does not accept private stations from SSE publications', () => {
+  const payload = {
+    connect: {
+      subs: {
+        'station:private': {
+          publications: [{
+            data: {
+              np: {
+                station: { name: 'Private Radio', shortcode: 'private', is_public: false },
+                is_online: true
+              }
+            }
+          }]
+        }
+      }
+    }
+  };
+  assert.equal(parseSseNowPlaying(payload, 'private'), null);
 });
 
 test('finds a separately configured API origin in a player bundle', () => {
