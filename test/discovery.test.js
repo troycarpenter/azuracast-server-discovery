@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { isPublicIp, isPrivateIp, preferIpv4Addresses, isAudioStreamResponse, tlsServername, summarizeSseEvent, requestOnce, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, requestSseWithAddressFallback } = require('../server');
+const { isPublicIp, isPrivateIp, preferIpv4Addresses, isAudioStreamResponse, tlsServername, summarizeSseEvent, requestOnce, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, candidateSkipReason, requestSseWithAddressFallback } = require('../server');
 
 
 test('sets TLS SNI from the hostname but never from an IP address', () => {
@@ -146,6 +146,22 @@ test('recognizes player API URLs in markup and extracts their origin', () => {
     'https://station.example.org',
     'https://radio.example.net'
   ]);
+});
+
+test('skips only exact known non-instance hostnames', () => {
+  for (const hostname of ['azuracast.com', 'www.azuracast.com', 'static.cloudflareinsights.com']) {
+    assert.ok(candidateSkipReason({ origin: 'https://' + hostname }) !== null, hostname);
+    assert.ok(candidateSkipReason({ origin: 'https://' + hostname + ':8443' }) !== null, hostname);
+  }
+
+  for (const hostname of [
+    'demo.azuracast.com',
+    'radio.azuracast.com',
+    'notstatic.cloudflareinsights.com',
+    'static.cloudflareinsights.com.example.net'
+  ]) {
+    assert.equal(candidateSkipReason({ origin: 'https://' + hostname }), null, hostname);
+  }
 });
 
 test('does not treat arbitrary audio URLs as AzuraCast proof', () => {
