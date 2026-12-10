@@ -240,12 +240,14 @@ test('retries ordinary pinned HTTPS requests after an unreachable address', asyn
   assert.equal(result, response);
 });
 
-test('handles an unreachable IPv6 HTTPS socket as a rejected request rather than an uncaught TLS socket error', async () => {
+test('handles an unreachable IPv6 HTTPS route before opening a TLS socket', async () => {
   await assert.rejects(
-    requestOnce(new URL('https://[2001:4860:4860::8888]:443/'), [
-      { address: '2001:4860:4860::8888', family: 6 }
-    ]),
-    error => ['ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED'].includes(error.code)
+    require('../server').requestWithAddressFallback(
+      new URL('https://[2001:4860:4860::8888]:443/'),
+      [{ address: '2001:4860:4860::8888', family: 6 }]
+    ),
+    error => ['ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED'].includes(error.code) ||
+      /IPv6 connection probe timed out/.test(error.message)
   );
 });
 
