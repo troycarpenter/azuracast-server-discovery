@@ -240,6 +240,15 @@ test('retries ordinary pinned HTTPS requests after an unreachable address', asyn
   assert.equal(result, response);
 });
 
+test('handles an unreachable IPv6 HTTPS socket as a rejected request rather than an uncaught TLS socket error', async () => {
+  await assert.rejects(
+    requestOnce(new URL('https://[2001:4860:4860::8888]:443/'), [
+      { address: '2001:4860:4860::8888', family: 6 }
+    ]),
+    error => ['ENETUNREACH', 'EHOSTUNREACH', 'ECONNREFUSED'].includes(error.code)
+  );
+});
+
 test('handles a refused IPv6 socket as a rejected request rather than an uncaught socket error', async () => {
   await assert.rejects(
     requestOnce(new URL('http://[::1]:1/'), [{ address: '::1', family: 6 }]),
