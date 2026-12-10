@@ -13,6 +13,11 @@ const MAX_REDIRECTS = 4;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const CATALOG_URL = 'https://raw.githubusercontent.com/OWCramer/AzuraCast-Discovery-API/refs/heads/main/azuracastDiscovery.json';
 const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000;
+const SKIPPED_CANDIDATE_HOSTS = new Map([
+  ['azuracast.com', 'Official AzuraCast project website, not an installation.'],
+  ['www.azuracast.com', 'Official AzuraCast project website, not an installation.'],
+  ['static.cloudflareinsights.com', 'Cloudflare analytics infrastructure, not an AzuraCast installation.']
+]);
 let catalogCache = null;
 
 function trace(requestId, message, details = {}) {
@@ -584,6 +589,16 @@ function candidateOrigins(inputUrl, references) {
   }));
 }
 
+function candidateSkipReason(candidate) {
+  let hostname;
+  try {
+    hostname = new URL(candidate.origin).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return null;
+  }
+  return SKIPPED_CANDIDATE_HOSTS.get(hostname) || null;
+}
+
 async function verifyCandidate(candidate, allowPrivateNetwork = false, requestId = 'unknown') {
   const paths = ['/api/nowplaying'];
   for (const shortcode of (candidate.shortcodes || []).slice(0, 8)) {
@@ -711,8 +726,21 @@ async function discover(input, options = {}, requestId = 'unknown') {
 
   const candidates = candidateOrigins(pageUrl, references);
   log('Candidate server origins identified', { count: candidates.length, candidates: candidates.map(candidate => candidate.origin) });
+  const eligibleCandidates = [];
+  for (const candidate of candidates) {
+    const skipReason = candidateSkipReason(candidate);
+    if (skipReason) {
+      log('Skipping known non-AzuraCast candidate host', {
+        origin: candidate.origin,
+        hostname: new URL(candidate.origin).hostname,
+        reason: skipReason
+      });
+    } else {
+      eligibleCandidates.push(candidate);
+    }
+  }
   const verified = [];
-  for (const candidate of candidates.slice(0, 12)) {
+  for (const candidate of eligibleCandidates.slice(0, 12)) {
     log('Verifying candidate AzuraCast API', { origin: candidate.origin });
     const result = await verifyCandidate(candidate, allowPrivateNetwork, requestId) ||
       await verifyCandidateSse(candidate, allowPrivateNetwork, requestId);
@@ -948,6 +976,7 @@ module.exports = {
   normalizeCatalog,
   extractReferences,
   candidateOrigins,
+  candidateSkipReason,
   discover,
   server
 };
