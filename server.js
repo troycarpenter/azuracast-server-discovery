@@ -10,6 +10,9 @@ const MAX_BODY = 2 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 9000;
 const MAX_REDIRECTS = 4;
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const CATALOG_URL = 'https://raw.githubusercontent.com/OWCramer/AzuraCast-Discovery-API/refs/heads/main/azuracastDiscovery.json';
+const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000;
+let catalogCache = null;
 
 function trace(requestId, message, details = {}) {
   console.log(`[discovery:${requestId}] ${message}`, Object.keys(details).length ? JSON.stringify(details) : '');
@@ -314,6 +317,86 @@ async function discover(input, options = {}, requestId = 'unknown') {
   };
 }
 
+
+function normalizeCatalog(payload) {
+  if (!payload || typeof payload !== 'object' ||
+      !payload.featuredStations || !Array.isArray(payload.featuredStations.stations) ||
+      !Array.isArray(payload.discoveryStations)) {
+    throw new Error('The station catalog has an unexpected format.');
+  }
+
+  const normalizeGroup = group => {
+    if (!group || typeof group.title !== 'string' || !Array.isArray(group.stations)) return null;
+    const stations = group.stations.map(station => {
+      if (!station || typeof station !== 'object' ||
+          typeof station.friendlyName !== 'string' ||
+          typeof station.publicPlayerUrl !== 'string') return null;
+
+      // Validate the submitted player URL's syntax only. Do not resolve its host,
+      // derive an origin, or make any request to a station while loading the catalog.
+      let playerUrl;
+      try { playerUrl = new URL(station.publicPlayerUrl); } catch { return null; }
+      if (!['http:', 'https:'].includes(playerUrl.protocol) ||
+          playerUrl.username || playerUrl.password) return null;
+
+      return {
+        friendlyName: station.friendlyName.slice(0, 160),
+        shortCode: typeof station.shortCode === 'string' ? station.shortCode.slice(0, 100) : '',
+        description: typeof station.description === 'string' ? station.description.slice(0, 1000) : '',
+        publicPlayerUrl: station.publicPlayerUrl
+      };
+    }).filter(Boolean);
+
+    return {
+      title: group.title.slice(0, 120),
+      description: typeof group.description === 'string' ? group.description.slice(0, 500) : '',
+      lastUpdated: typeof group.lastUpdated === 'string' ? group.lastUpdated.slice(0, 80) : '',
+      stations
+    };
+  };
+
+  const featuredStations = normalizeGroup(payload.featuredStations);
+  if (!featuredStations) throw new Error('The featured station catalog is invalid.');
+
+  return {
+    lastUpdated: typeof payload.lastUpdated === 'string' ? payload.lastUpdated.slice(0, 80) : '',
+    featuredStations,
+    discoveryStations: payload.discoveryStations.map(normalizeGroup).filter(Boolean)
+  };
+}
+
+async function getStationCatalog() {
+  if (catalogCache && Date.now() < catalogCache.expiresAt) {
+    return { ...catalogCache.data, fetchedAt: catalogCache.fetchedAt, stale: false };
+  }
+
+  try {
+    // This is the only outbound request made by catalog loading: the fixed JSON source.
+    const response = await safeGet(new URL(CATALOG_URL));
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`The catalog source returned HTTP ${response.status}.`);
+    }
+
+    let payload;
+    try { payload = JSON.parse(response.body); } catch {
+      throw new Error('The catalog source did not return valid JSON.');
+    }
+    const data = normalizeCatalog(payload);
+    const fetchedAt = new Date().toISOString();
+    catalogCache = {
+      data,
+      fetchedAt,
+      expiresAt: Date.now() + CATALOG_CACHE_TTL_MS
+    };
+    return { ...data, fetchedAt, stale: false };
+  } catch (error) {
+    if (catalogCache) {
+      return { ...catalogCache.data, fetchedAt: catalogCache.fetchedAt, stale: true };
+    }
+    throw error;
+  }
+}
+
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
@@ -385,6 +468,16 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  if (req.method === 'GET' && req.url === '/api/catalog') {
+    try {
+      const catalog = await getStationCatalog();
+      sendJson(res, 200, catalog);
+    } catch (error) {
+      trace(requestId, 'Station catalog request failed', { error: error.message });
+      sendJson(res, 502, { error: error.message || 'The station catalog is temporarily unavailable.' });
+    }
+    return;
+  }
   if (req.method === 'GET' && serveStatic(req, res)) {
     trace(requestId, 'Static asset request handled');
     return;
@@ -403,6 +496,7 @@ module.exports = {
   isPublicIp,
   isPrivateIp,
   parseNowPlaying,
+  normalizeCatalog,
   extractReferences,
   candidateOrigins,
   discover,
