@@ -12,7 +12,7 @@ A small web utility for people who run the [AzuraCast Dashboard](https://github.
 4. Checks candidate hosts using the public `/api/nowplaying` endpoint, then falls back to the public live Now Playing SSE interface when a station shortcode can be established from the supplied page or player references.
 5. Returns the verified server origin and a concise list of stations exposed by either public interface.
 
-A stream URL by itself is not considered proof of an AzuraCast installation. If a stream is found but the API cannot be verified, the result is reported as unconfirmed. Station enumeration is supplementary; private stations are not exposed or probed.
+A stream URL by itself is not considered proof of an AzuraCast installation. If a stream is found but the API cannot be verified, the result is reported as unconfirmed. Station enumeration is supplementary; private stations are not exposed or probed. Direct audio responses are detected from their response headers and are closed without buffering or downloading the audio stream.
 
 ## Community station catalog
 
