@@ -250,16 +250,39 @@ function parseSseNowPlaying(payload, shortcode) {
   return null;
 }
 
-function requestSseOnce(url, addresses, shortcode) {
+function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
     let settled = false;
     let overallTimeout;
+    let totalBytes = 0;
+    let eventCount = 0;
+    let lineBuffer = '';
+    let eventData = [];
     const finish = value => {
       if (settled) return;
       settled = true;
       if (overallTimeout) clearTimeout(overallTimeout);
       resolve(value);
+    };
+    const inspectEvent = () => {
+      if (!eventData.length) return null;
+      eventCount += 1;
+      const payload = eventData.join('\n');
+      eventData = [];
+      return parseSseNowPlaying(payload, shortcode);
+    };
+    const consumeLine = line => {
+      if (line === '') return inspectEvent();
+      if (line.startsWith(':')) return null;
+      if (line.startsWith('data:')) {
+        eventData.push(line.slice(5).replace(/^ /, ''));
+        // AzuraCast/Centrifugo sends each JSON publication on one data line.
+        // Parse immediately instead of waiting for the optional event separator.
+        const stations = parseSseNowPlaying(eventData.join('\n'), shortcode);
+        if (stations?.length) return stations;
+      }
+      return null;
     };
     const options = {
       protocol: url.protocol,
@@ -280,60 +303,84 @@ function requestSseOnce(url, addresses, shortcode) {
       }
     };
     const req = transport.request(options, response => {
-      const resultBase = { status: response.statusCode || 0, headers: response.headers };
-      if ([301, 302, 303, 307, 308].includes(resultBase.status) && response.headers.location) {
+      const status = response.statusCode || 0;
+      const contentType = String(response.headers['content-type'] || '').toLowerCase();
+      trace(requestId, 'SSE verification response received', {
+        shortcode, status, contentType,
+        location: response.headers.location || null
+      });
+      const resultBase = { status, headers: response.headers };
+      if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
         response.resume();
         finish({ ...resultBase, location: response.headers.location });
         return;
       }
-      const contentType = String(response.headers['content-type'] || '').toLowerCase();
-      if (resultBase.status < 200 || resultBase.status >= 300 || !contentType.startsWith('text/event-stream')) {
+      if (status < 200 || status >= 300 || !contentType.startsWith('text/event-stream')) {
         response.resume();
-        finish({ ...resultBase, stations: null });
+        finish({ ...resultBase, failure: 'unexpected-status-or-content-type' });
         return;
       }
-      let buffer = '';
-      let totalBytes = 0;
       response.on('data', chunk => {
         if (settled) return;
         totalBytes += chunk.length;
         if (totalBytes > 256 * 1024) {
+          trace(requestId, 'SSE verification response exceeded size limit', { shortcode, totalBytes });
           req.destroy();
-          finish(null);
+          finish({ ...resultBase, failure: 'response-too-large' });
           return;
         }
-        buffer += chunk.toString('utf8');
-        let boundary;
-        while ((boundary = buffer.match(/\r?\n\r?\n/))) {
-          const event = buffer.slice(0, boundary.index);
-          buffer = buffer.slice(boundary.index + boundary[0].length);
-          const dataLines = event.split(/\r?\n/)
-            .filter(line => line.startsWith('data:'))
-            .map(line => line.slice(5).replace(/^ /, ''));
-          if (!dataLines.length) continue;
-          const stations = parseSseNowPlaying(dataLines.join('\n'), shortcode);
+        lineBuffer += chunk.toString('utf8');
+        let newline;
+        while ((newline = lineBuffer.indexOf('\n')) !== -1) {
+          const line = lineBuffer.slice(0, newline).replace(/\r$/, '');
+          lineBuffer = lineBuffer.slice(newline + 1);
+          const stations = consumeLine(line);
           if (stations?.length) {
+            trace(requestId, 'SSE station publication parsed', {
+              shortcode, stationCount: stations.length, bytesReceived: totalBytes, eventCount
+            });
             finish({ ...resultBase, stations });
             req.destroy();
             return;
           }
         }
       });
-      response.on('end', () => finish(null));
-      response.on('error', error => { if (!settled) { settled = true; reject(error); } });
+      response.on('end', () => {
+        if (lineBuffer) {
+          const stations = consumeLine(lineBuffer.replace(/\r$/, ''));
+          if (stations?.length) {
+            finish({ ...resultBase, stations });
+            return;
+          }
+        }
+        const stations = inspectEvent();
+        finish(stations?.length
+          ? { ...resultBase, stations }
+          : { ...resultBase, failure: 'stream-ended-without-matching-publication', bytesReceived: totalBytes, eventCount });
+      });
+      response.on('error', error => {
+        if (!settled) {
+          settled = true;
+          if (overallTimeout) clearTimeout(overallTimeout);
+          reject(error);
+        }
+      });
     });
     overallTimeout = setTimeout(() => {
+      trace(requestId, 'SSE verification timed out', { shortcode, bytesReceived: totalBytes, eventCount });
       req.destroy();
-      finish(null);
+      finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     }, REQUEST_TIMEOUT_MS);
     req.on('timeout', () => {
+      trace(requestId, 'SSE verification socket timed out', { shortcode, bytesReceived: totalBytes, eventCount });
       req.destroy();
-      finish(null);
+      finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     });
     req.on('error', error => {
       if (!settled) {
         settled = true;
         if (overallTimeout) clearTimeout(overallTimeout);
+        trace(requestId, 'SSE verification request failed', { shortcode, error: error.message });
         reject(error);
       }
     });
@@ -341,18 +388,21 @@ function requestSseOnce(url, addresses, shortcode) {
   });
 }
 
-async function safeGetSse(input, shortcode, redirects = 0, allowPrivateNetwork = false) {
+async function safeGetSse(input, shortcode, redirects = 0, allowPrivateNetwork = false, requestId = 'unknown') {
   const url = input instanceof URL ? input : new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only HTTP and HTTPS URLs can be inspected.');
   if (url.username || url.password) throw new Error('URLs containing credentials are not allowed.');
   if (redirects > MAX_REDIRECTS) throw new Error('Too many redirects.');
   const addresses = await resolvePublicAddresses(url.hostname, allowPrivateNetwork);
-  const response = await requestSseOnce(url, addresses, shortcode);
+  const response = await requestSseOnce(url, addresses, shortcode, requestId);
   if (response?.location) {
     const next = new URL(response.location, url);
-    return safeGetSse(next, shortcode, redirects + 1, allowPrivateNetwork);
+    trace(requestId, 'SSE verification following redirect', {
+      shortcode, from: url.origin + url.pathname, to: next.origin + next.pathname
+    });
+    return safeGetSse(next, shortcode, redirects + 1, allowPrivateNetwork, requestId);
   }
-  return response?.stations?.length ? response : null;
+  return response?.stations?.length ? response : response || null;
 }
 
 function candidateOrigins(inputUrl, references) {
@@ -390,14 +440,17 @@ async function verifyCandidate(candidate, allowPrivateNetwork = false) {
   }
 }
 
-async function verifyCandidateSse(candidate, allowPrivateNetwork = false) {
+async function verifyCandidateSse(candidate, allowPrivateNetwork = false, requestId = 'unknown') {
   for (const shortcode of (candidate.shortcodes || []).slice(0, 8)) {
+    const endpoint = new URL('/api/live/nowplaying/sse', candidate.origin);
+    endpoint.searchParams.set('cf_connect', JSON.stringify({
+      subs: { ['station:' + shortcode]: { recover: true } }
+    }));
+    trace(requestId, 'Attempting public AzuraCast SSE verification', {
+      origin: candidate.origin, shortcode, path: endpoint.pathname
+    });
     try {
-      const endpoint = new URL('/api/live/nowplaying/sse', candidate.origin);
-      endpoint.searchParams.set('cf_connect', JSON.stringify({
-        subs: { ['station:' + shortcode]: { recover: true } }
-      }));
-      const response = await safeGetSse(endpoint, shortcode, 0, allowPrivateNetwork);
+      const response = await safeGetSse(endpoint, shortcode, 0, allowPrivateNetwork, requestId);
       if (response?.stations?.length) {
         return {
           serverUrl: candidate.origin,
@@ -407,8 +460,17 @@ async function verifyCandidateSse(candidate, allowPrivateNetwork = false) {
           )
         };
       }
-    } catch {
-      // A failed or inaccessible SSE subscription does not stop other candidates.
+      trace(requestId, 'SSE verification did not produce a matching station publication', {
+        origin: candidate.origin, shortcode,
+        failure: response?.failure || 'no-response',
+        status: response?.status || null,
+        bytesReceived: response?.bytesReceived || 0,
+        eventCount: response?.eventCount || 0
+      });
+    } catch (error) {
+      trace(requestId, 'SSE verification failed', {
+        origin: candidate.origin, shortcode, error: error.message
+      });
     }
   }
   return null;
@@ -468,7 +530,7 @@ async function discover(input, options = {}, requestId = 'unknown') {
   for (const candidate of candidates.slice(0, 12)) {
     log('Verifying candidate AzuraCast API', { origin: candidate.origin });
     const result = await verifyCandidate(candidate, allowPrivateNetwork) ||
-      await verifyCandidateSse(candidate, allowPrivateNetwork);
+      await verifyCandidateSse(candidate, allowPrivateNetwork, requestId);
     log('Candidate verification finished', {
       origin: candidate.origin,
       verified: Boolean(result),
