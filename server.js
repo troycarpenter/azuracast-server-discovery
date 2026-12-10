@@ -557,21 +557,40 @@ function candidateOrigins(inputUrl, references) {
   }));
 }
 
-async function verifyCandidate(candidate, allowPrivateNetwork = false) {
-  const endpoint = new URL('/api/nowplaying', candidate.origin);
-  try {
-    const response = await safeGet(endpoint, 0, allowPrivateNetwork);
-    if (response.status < 200 || response.status >= 300) return null;
-    let payload;
-    try { payload = JSON.parse(response.body); } catch { return null; }
-    const stations = parseNowPlaying(payload);
-    if (!stations) return null;
-    return { serverUrl: candidate.origin, stations, evidence: candidate.evidence };
-  } catch {
-    return null;
+async function verifyCandidate(candidate, allowPrivateNetwork = false, requestId = 'unknown') {
+  const paths = ['/api/nowplaying'];
+  for (const shortcode of (candidate.shortcodes || []).slice(0, 8)) {
+    const encoded = encodeURIComponent(shortcode);
+    paths.push('/api/nowplaying/' + encoded);
+    paths.push('/api/nowplaying_static/' + encoded + '.json');
   }
-}
 
+  for (const pathname of paths) {
+    const endpoint = new URL(pathname, candidate.origin);
+    try {
+      const response = await safeGet(endpoint, 0, allowPrivateNetwork);
+      trace(requestId, 'AzuraCast Now Playing endpoint response received', {
+        origin: candidate.origin, path: pathname, status: response.status,
+        contentType: response.headers?.['content-type'] || null,
+        bytes: Buffer.byteLength(response.body || '')
+      });
+      if (response.status < 200 || response.status >= 300 || response.isStream) continue;
+      let payload;
+      try { payload = JSON.parse(response.body); } catch { continue; }
+      const stations = parseNowPlaying(payload);
+      if (stations?.length) {
+        return { serverUrl: candidate.origin, stations, evidence: candidate.evidence.concat(
+          'Verified public AzuraCast Now Playing data at ' + pathname + '.'
+        ) };
+      }
+    } catch (error) {
+      trace(requestId, 'AzuraCast Now Playing endpoint request failed', {
+        origin: candidate.origin, path: pathname, error: error.message
+      });
+    }
+  }
+  return null;
+}
 async function verifyCandidateSse(candidate, allowPrivateNetwork = false, requestId = 'unknown') {
   for (const shortcode of (candidate.shortcodes || []).slice(0, 8)) {
     const endpoint = new URL('/api/live/nowplaying/sse', candidate.origin);
@@ -668,7 +687,7 @@ async function discover(input, options = {}, requestId = 'unknown') {
   const verified = [];
   for (const candidate of candidates.slice(0, 12)) {
     log('Verifying candidate AzuraCast API', { origin: candidate.origin });
-    const result = await verifyCandidate(candidate, allowPrivateNetwork) ||
+    const result = await verifyCandidate(candidate, allowPrivateNetwork, requestId) ||
       await verifyCandidateSse(candidate, allowPrivateNetwork, requestId);
     log('Candidate verification finished', {
       origin: candidate.origin,
