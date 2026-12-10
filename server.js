@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY = 2 * 1024 * 1024;
+const AUDIO_PATH_RE = /\.(?:mp3|aac|m4a|ogg|opus|flac|wav|aiff?)(?:$|[?#])/i;
 const REQUEST_TIMEOUT_MS = 9000;
 const MAX_REDIRECTS = 4;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -72,12 +73,27 @@ async function resolvePublicAddresses(hostname, allowPrivateNetwork = false) {
   return addresses;
 }
 
+function isAudioStreamResponse(url, headers = {}) {
+  const contentType = String(headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+  return contentType.startsWith('audio/') || contentType === 'application/ogg' ||
+    contentType === 'application/x-ogg' ||
+    (AUDIO_PATH_RE.test(url.pathname) && contentType === 'application/octet-stream');
+}
+
+function tlsServername(hostname) {
+  const normalized = String(hostname || '').replace(/^\[|\]$/g, '');
+  return net.isIP(normalized) ? undefined : normalized;
+}
+
 function requestOnce(url, addresses) {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
+    let settled = false;
+    const fail = error => { if (!settled) { settled = true; reject(error); } };
     const options = {
       protocol: url.protocol,
       hostname: url.hostname,
+      ...(url.protocol === 'https:' && tlsServername(url.hostname) ? { servername: tlsServername(url.hostname) } : {}),
       port: url.port || undefined,
       path: url.pathname + url.search,
       method: 'GET',
@@ -93,6 +109,15 @@ function requestOnce(url, addresses) {
       }
     };
     const req = transport.request(options, response => {
+      response.on('error', fail);
+      if (isAudioStreamResponse(url, response.headers)) {
+        const result = { status: response.statusCode || 0, headers: response.headers, body: '', isStream: true,
+          contentType: String(response.headers['content-type'] || '') };
+        settled = true;
+        response.destroy();
+        resolve(result);
+        return;
+      }
       const chunks = [];
       let size = 0;
       response.on('data', chunk => {
@@ -103,14 +128,16 @@ function requestOnce(url, addresses) {
         }
         chunks.push(chunk);
       });
-      response.on('end', () => resolve({
-        status: response.statusCode || 0,
-        headers: response.headers,
-        body: Buffer.concat(chunks).toString('utf8')
-      }));
+      response.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve({ status: response.statusCode || 0, headers: response.headers,
+          body: Buffer.concat(chunks).toString('utf8'), isStream: false });
+      });
     });
+    req.on('socket', socket => socket.on('error', fail));
     req.on('timeout', () => req.destroy(new Error('The remote server took too long to respond.')));
-    req.on('error', reject);
+    req.on('error', fail);
     req.end();
   });
 }
@@ -232,6 +259,23 @@ function extractStationShortcodes(inputUrl, references) {
   return [...shortcodes];
 }
 
+function summarizeSseEvent(payload, shortcode) {
+  let data;
+  try { data = JSON.parse(payload); } catch {
+    return { json: false, prefix: String(payload).slice(0, 160).replace(/[\r\n\t]+/g, ' ') };
+  }
+  const subs = data?.connect?.subs || data?.subs || {};
+  const topics = Object.keys(subs);
+  const publications = topics.flatMap(topic => Array.isArray(subs[topic]?.publications)
+    ? subs[topic].publications.map(publication => ({ topic, publication })) : []);
+  return { json: true, topLevelKeys: Object.keys(data), connectKeys: Object.keys(data?.connect || {}), topics,
+    publicationCount: publications.length,
+    publications: publications.slice(0, 3).map(({ topic, publication }) => ({ topic,
+      publicationKeys: Object.keys(publication || {}), dataKeys: Object.keys(publication?.data || {}),
+      npKeys: Object.keys(publication?.data?.np || {}), stationKeys: Object.keys(publication?.data?.np?.station || {}),
+      shortcodeMatches: publication?.data?.np?.station?.shortcode === shortcode })) };
+}
+
 function parseSseNowPlaying(payload, shortcode) {
   let data = payload;
   if (typeof data === 'string') {
@@ -259,6 +303,7 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
     let eventCount = 0;
     let lineBuffer = '';
     let eventData = [];
+    let eventType = '';
     const finish = value => {
       if (settled) return;
       settled = true;
@@ -269,12 +314,16 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       if (!eventData.length) return null;
       eventCount += 1;
       const payload = eventData.join('\n');
+      trace(requestId, 'SSE event inspected', { shortcode, eventCount, eventType: eventType || 'message',
+        summary: summarizeSseEvent(payload, shortcode) });
       eventData = [];
+      eventType = '';
       return parseSseNowPlaying(payload, shortcode);
     };
     const consumeLine = line => {
       if (line === '') return inspectEvent();
       if (line.startsWith(':')) return null;
+      if (line.startsWith('event:')) { eventType = line.slice(6).trim(); return null; }
       if (line.startsWith('data:')) {
         eventData.push(line.slice(5).replace(/^ /, ''));
         // AzuraCast/Centrifugo sends each JSON publication on one data line.
@@ -287,6 +336,7 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
     const options = {
       protocol: url.protocol,
       hostname: url.hostname,
+      ...(url.protocol === 'https:' && tlsServername(url.hostname) ? { servername: tlsServername(url.hostname) } : {}),
       port: url.port || undefined,
       path: url.pathname + url.search,
       method: 'GET',
@@ -371,6 +421,14 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       req.destroy();
       finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     }, REQUEST_TIMEOUT_MS);
+    req.on('socket', socket => socket.on('error', error => {
+      if (!settled) {
+        trace(requestId, 'SSE verification socket error', { shortcode, code: error.code || null, error: error.message });
+        settled = true;
+        if (overallTimeout) clearTimeout(overallTimeout);
+        reject(error);
+      }
+    }));
     req.on('timeout', () => {
       trace(requestId, 'SSE verification socket timed out', { shortcode, bytesReceived: totalBytes, eventCount });
       req.destroy();
@@ -517,12 +575,19 @@ async function discover(input, options = {}, requestId = 'unknown') {
   const findings = [];
   if (allowPrivateNetwork) findings.push('Private LAN address access was enabled for this lookup (testing only).');
   let pageHtml = '';
+  let pageIsStream = false;
   let pageUrl = inputUrl;
   try {
     log('Fetching submitted page', { url: inputUrl.origin + inputUrl.pathname });
     const page = await safeGet(inputUrl, 0, allowPrivateNetwork);
-    log('Submitted page response received', { status: page.status, finalUrl: page.finalUrl, bytes: Buffer.byteLength(page.body) });
-    if (page.status >= 200 && page.status < 400) {
+    log('Submitted page response received', { status: page.status, finalUrl: page.finalUrl,
+      bytes: Buffer.byteLength(page.body), isStream: page.isStream === true,
+      contentType: page.contentType || page.headers?.['content-type'] || null });
+    if (page.isStream) {
+      pageIsStream = true;
+      pageUrl = new URL(page.finalUrl);
+      findings.push('The supplied URL responds with an audio stream; stream content was not downloaded.');
+    } else if (page.status >= 200 && page.status < 400) {
       pageHtml = page.body;
       pageUrl = new URL(page.finalUrl);
       findings.push('Inspected the supplied page.');
@@ -583,7 +648,7 @@ async function discover(input, options = {}, requestId = 'unknown') {
     };
   }
 
-  const streamFound = /\/listen\//i.test(inputUrl.pathname) ||
+  const streamFound = pageIsStream || /\/listen\//i.test(inputUrl.pathname) ||
     /\.(?:m3u8?|pls)$/i.test(inputUrl.pathname) ||
     references.some(ref => /\/listen\//i.test(ref.url.pathname) ||
       /\.(?:m3u8?|pls)$/i.test(ref.url.pathname));
@@ -778,6 +843,9 @@ if (require.main === module) {
 module.exports = {
   isPublicIp,
   isPrivateIp,
+  isAudioStreamResponse,
+  tlsServername,
+  summarizeSseEvent,
   parseNowPlaying,
   parseSseNowPlaying,
   requestSseWithAddressFallback,
