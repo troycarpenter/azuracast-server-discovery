@@ -145,6 +145,9 @@ function requestOnce(url, addresses) {
           body: Buffer.concat(chunks).toString('utf8'), isStream: false });
       });
     });
+    // Listen on the assigned socket as well as ClientRequest. TLS connection
+    // failures can be emitted by the TLSSocket before ClientRequest forwards them.
+    req.on('socket', socket => socket.on('error', fail));
     req.on('timeout', () => req.destroy(new Error('The remote server took too long to respond.')));
     req.on('error', fail);
     req.end();
@@ -469,6 +472,13 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       req.destroy();
       finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     }, REQUEST_TIMEOUT_MS);
+    req.on('socket', socket => socket.on('error', error => {
+      if (settled) return;
+      settled = true;
+      if (overallTimeout) clearTimeout(overallTimeout);
+      trace(requestId, 'SSE verification socket failed', { shortcode, code: error.code || null, error: error.message });
+      reject(error);
+    }));
     req.on('error', error => {
       if (settled) return;
       settled = true;
