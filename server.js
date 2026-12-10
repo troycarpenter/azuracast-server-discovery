@@ -780,6 +780,7 @@ module.exports = {
   isPrivateIp,
   parseNowPlaying,
   parseSseNowPlaying,
+  requestSseWithAddressFallback,
   extractStationShortcodes,
   normalizeCatalog,
   extractReferences,
