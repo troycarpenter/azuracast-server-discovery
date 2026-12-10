@@ -388,13 +388,41 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
   });
 }
 
+
+async function requestSseWithAddressFallback(url, addresses, shortcode, requestId = 'unknown', requestFn = requestSseOnce) {
+  let lastResponse = null;
+  for (const address of addresses) {
+    trace(requestId, 'Trying SSE verification address', {
+      shortcode, address: address.address, family: address.family
+    });
+    try {
+      const response = await requestFn(url, [address], shortcode, requestId);
+      if (response?.stations?.length || response?.location) return response;
+      lastResponse = response || lastResponse;
+      trace(requestId, 'SSE address did not verify station', {
+        shortcode, address: address.address,
+        failure: response?.failure || 'no-matching-publication',
+        status: response?.status || null,
+        bytesReceived: response?.bytesReceived || 0,
+        eventCount: response?.eventCount || 0
+      });
+    } catch (error) {
+      trace(requestId, 'SSE address request failed; trying next address', {
+        shortcode, address: address.address, error: error.message
+      });
+      lastResponse = { failure: 'request-error', error: error.message };
+    }
+  }
+  return lastResponse || { failure: 'no-address-succeeded' };
+}
+
 async function safeGetSse(input, shortcode, redirects = 0, allowPrivateNetwork = false, requestId = 'unknown') {
   const url = input instanceof URL ? input : new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only HTTP and HTTPS URLs can be inspected.');
   if (url.username || url.password) throw new Error('URLs containing credentials are not allowed.');
   if (redirects > MAX_REDIRECTS) throw new Error('Too many redirects.');
   const addresses = await resolvePublicAddresses(url.hostname, allowPrivateNetwork);
-  const response = await requestSseOnce(url, addresses, shortcode, requestId);
+  const response = await requestSseWithAddressFallback(url, addresses, shortcode, requestId);
   if (response?.location) {
     const next = new URL(response.location, url);
     trace(requestId, 'SSE verification following redirect', {

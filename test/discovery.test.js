@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isPublicIp, isPrivateIp, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins } = require('../server');
+const { isPublicIp, isPrivateIp, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, requestSseWithAddressFallback } = require('../server');
 
 
 test('normalizes catalog groups without deriving or probing station server URLs', () => {
@@ -111,6 +111,34 @@ test('extracts station shortcodes from public player paths and SSE subscription 
     subs: { 'station:ambient_1': { recover: true } }
   }));
   assert.deepEqual(extractStationShortcodes(sseUrl, []), ['ambient_1']);
+});
+
+
+test('retries SSE verification against subsequent validated addresses', async () => {
+  const addresses = [
+    { address: '129.146.24.47', family: 4 },
+    { address: '129.213.28.98', family: 4 }
+  ];
+  const attempted = [];
+  const result = await requestSseWithAddressFallback(
+    new URL('https://radio.example.net/api/live/nowplaying/sse'),
+    addresses,
+    'multiverse',
+    'test',
+    async (_url, pinnedAddresses) => {
+      const address = pinnedAddresses[0].address;
+      attempted.push(address);
+      if (address === '129.146.24.47') throw new Error('connection timed out');
+      return {
+        stations: [{ name: 'Multiverse Radio', shortcode: 'multiverse', isOnline: true }]
+      };
+    }
+  );
+
+  assert.deepEqual(attempted, ['129.146.24.47', '129.213.28.98']);
+  assert.deepEqual(result.stations, [
+    { name: 'Multiverse Radio', shortcode: 'multiverse', isOnline: true }
+  ]);
 });
 
 test('parses a public AzuraCast SSE publication for the requested station', () => {
