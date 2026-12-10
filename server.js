@@ -184,7 +184,7 @@ function parseNowPlaying(payload) {
   }
   if (data && !Array.isArray(data) && Array.isArray(data.stations)) data = data.stations;
   if (!Array.isArray(data)) data = [data];
-  if (data.length === 0) return [];
+  if (data.length === 0) return null;
   const stations = data.map(item => {
     const station = item && (item.station || item);
     if (!station || typeof station !== 'object' || !station.name || !station.shortcode) return null;
@@ -198,18 +198,169 @@ function parseNowPlaying(payload) {
   return stations.length ? stations : null;
 }
 
+
+function extractStationShortcodes(inputUrl, references) {
+  const shortcodes = new Set();
+  const add = value => {
+    const shortcode = String(value || '').trim().toLowerCase();
+    if (/^[a-z0-9_-]{1,80}$/.test(shortcode)) shortcodes.add(shortcode);
+  };
+  const inspectUrl = url => {
+    for (const pattern of [
+      /\/(?:public|listen)\/([^/]+)/i,
+      /\/api\/station\/([^/]+)(?:\/|$)/i
+    ]) {
+      const match = url.pathname.match(pattern);
+      if (match) {
+        try { add(decodeURIComponent(match[1])); } catch { /* Ignore malformed path encoding. */ }
+      }
+    }
+    const connect = url.searchParams.get('cf_connect');
+    if (connect) {
+      try {
+        const payload = JSON.parse(connect);
+        for (const topic of Object.keys(payload?.subs || {})) {
+          const match = topic.match(/^station:([a-z0-9_-]{1,80})$/i);
+          if (match) add(match[1]);
+        }
+      } catch { /* Ignore unrelated or malformed connection parameters. */ }
+    }
+    for (const match of url.href.matchAll(/station:([a-z0-9_-]{1,80})/gi)) add(match[1]);
+  };
+  inspectUrl(inputUrl);
+  for (const ref of references) inspectUrl(ref.url);
+  return [...shortcodes];
+}
+
+function parseSseNowPlaying(payload, shortcode) {
+  let data = payload;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  const topic = 'station:' + shortcode;
+  const publications = data?.connect?.subs?.[topic]?.publications;
+  if (!Array.isArray(publications)) return null;
+  for (const publication of publications) {
+    const nowPlaying = publication?.data?.np;
+    const station = nowPlaying?.station;
+    if (!station || station.shortcode !== shortcode || station.is_public === false) continue;
+    const stations = parseNowPlaying([nowPlaying]);
+    if (stations?.length) return stations;
+  }
+  return null;
+}
+
+function requestSseOnce(url, addresses, shortcode) {
+  return new Promise((resolve, reject) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const options = {
+      protocol: url.protocol,
+      hostname: url.hostname,
+      port: url.port || undefined,
+      path: url.pathname + url.search,
+      method: 'GET',
+      headers: {
+        'user-agent': 'AzuraCast-Server-Discovery/0.1 (+public endpoint inspection)',
+        accept: 'text/event-stream',
+        'accept-encoding': 'identity',
+        'cache-control': 'no-cache'
+      },
+      timeout: REQUEST_TIMEOUT_MS,
+      lookup: (_hostname, opts, callback) => {
+        if (opts && opts.all) callback(null, addresses);
+        else callback(null, addresses[0].address, addresses[0].family);
+      }
+    };
+    const req = transport.request(options, response => {
+      const resultBase = { status: response.statusCode || 0, headers: response.headers };
+      if ([301, 302, 303, 307, 308].includes(resultBase.status) && response.headers.location) {
+        response.resume();
+        finish({ ...resultBase, location: response.headers.location });
+        return;
+      }
+      const contentType = String(response.headers['content-type'] || '').toLowerCase();
+      if (resultBase.status < 200 || resultBase.status >= 300 || !contentType.startsWith('text/event-stream')) {
+        response.resume();
+        finish({ ...resultBase, stations: null });
+        return;
+      }
+      let buffer = '';
+      let totalBytes = 0;
+      response.on('data', chunk => {
+        if (settled) return;
+        totalBytes += chunk.length;
+        if (totalBytes > 256 * 1024) {
+          req.destroy();
+          finish(null);
+          return;
+        }
+        buffer += chunk.toString('utf8');
+        let boundary;
+        while ((boundary = buffer.match(/\r?\n\r?\n/))) {
+          const event = buffer.slice(0, boundary.index);
+          buffer = buffer.slice(boundary.index + boundary[0].length);
+          const dataLines = event.split(/\r?\n/)
+            .filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).replace(/^ /, ''));
+          if (!dataLines.length) continue;
+          const stations = parseSseNowPlaying(dataLines.join('\n'), shortcode);
+          if (stations?.length) {
+            finish({ ...resultBase, stations });
+            req.destroy();
+            return;
+          }
+        }
+      });
+      response.on('end', () => finish(null));
+      response.on('error', error => { if (!settled) { settled = true; reject(error); } });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      finish(null);
+    });
+    req.on('error', error => { if (!settled) { settled = true; reject(error); } });
+    req.end();
+  });
+}
+
+async function safeGetSse(input, shortcode, redirects = 0, allowPrivateNetwork = false) {
+  const url = input instanceof URL ? input : new URL(input);
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only HTTP and HTTPS URLs can be inspected.');
+  if (url.username || url.password) throw new Error('URLs containing credentials are not allowed.');
+  if (redirects > MAX_REDIRECTS) throw new Error('Too many redirects.');
+  const addresses = await resolvePublicAddresses(url.hostname, allowPrivateNetwork);
+  const response = await requestSseOnce(url, addresses, shortcode);
+  if (response?.location) {
+    const next = new URL(response.location, url);
+    return safeGetSse(next, shortcode, redirects + 1, allowPrivateNetwork);
+  }
+  return response?.stations?.length ? response : null;
+}
+
 function candidateOrigins(inputUrl, references) {
   const candidates = new Map();
   const add = (url, evidence) => {
     const origin = url.origin;
-    if (!candidates.has(origin)) candidates.set(origin, { origin, evidence: new Set() });
-    candidates.get(origin).evidence.add(evidence);
+    if (!candidates.has(origin)) candidates.set(origin, { origin, evidence: new Set(), shortcodes: new Set() });
+    const candidate = candidates.get(origin);
+    candidate.evidence.add(evidence);
+    for (const shortcode of extractStationShortcodes(url, [])) candidate.shortcodes.add(shortcode);
   };
   add(inputUrl, 'Input URL host');
   for (const ref of references) {
     if (ref.useful) add(ref.url, 'Player or page references an AzuraCast-style endpoint');
   }
-  return [...candidates.values()].map(item => ({ ...item, evidence: [...item.evidence] }));
+  return [...candidates.values()].map(item => ({
+    origin: item.origin,
+    evidence: [...item.evidence],
+    shortcodes: [...item.shortcodes]
+  }));
 }
 
 async function verifyCandidate(candidate, allowPrivateNetwork = false) {
@@ -225,6 +376,30 @@ async function verifyCandidate(candidate, allowPrivateNetwork = false) {
   } catch {
     return null;
   }
+}
+
+async function verifyCandidateSse(candidate, allowPrivateNetwork = false) {
+  for (const shortcode of (candidate.shortcodes || []).slice(0, 8)) {
+    try {
+      const endpoint = new URL('/api/live/nowplaying/sse', candidate.origin);
+      endpoint.searchParams.set('cf_connect', JSON.stringify({
+        subs: { ['station:' + shortcode]: { recover: true } }
+      }));
+      const response = await safeGetSse(endpoint, shortcode, 0, allowPrivateNetwork);
+      if (response?.stations?.length) {
+        return {
+          serverUrl: candidate.origin,
+          stations: response.stations,
+          evidence: candidate.evidence.concat(
+            'Verified public AzuraCast live Now Playing SSE data for station ' + shortcode + '.'
+          )
+        };
+      }
+    } catch {
+      // A failed or inaccessible SSE subscription does not stop other candidates.
+    }
+  }
+  return null;
 }
 
 async function discover(input, options = {}, requestId = 'unknown') {
@@ -280,8 +455,14 @@ async function discover(input, options = {}, requestId = 'unknown') {
   const verified = [];
   for (const candidate of candidates.slice(0, 12)) {
     log('Verifying candidate AzuraCast API', { origin: candidate.origin });
-    const result = await verifyCandidate(candidate, allowPrivateNetwork);
-    log('Candidate verification finished', { origin: candidate.origin, verified: Boolean(result), stationCount: result?.stations.length || 0 });
+    const result = await verifyCandidate(candidate, allowPrivateNetwork) ||
+      await verifyCandidateSse(candidate, allowPrivateNetwork);
+    log('Candidate verification finished', {
+      origin: candidate.origin,
+      verified: Boolean(result),
+      stationCount: result?.stations.length || 0,
+      stationShortcodesChecked: candidate.shortcodes
+    });
     if (result) verified.push(result);
   }
   log('Discovery checks complete', { verifiedCandidates: verified.length, elapsedMs: Date.now() - startedAt });
@@ -496,6 +677,8 @@ module.exports = {
   isPublicIp,
   isPrivateIp,
   parseNowPlaying,
+  parseSseNowPlaying,
+  extractStationShortcodes,
   normalizeCatalog,
   extractReferences,
   candidateOrigins,
