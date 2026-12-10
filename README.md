@@ -9,8 +9,8 @@ A small web utility for people who run the [AzuraCast Dashboard](https://github.
 1. Fetches the supplied page.
 2. Inspects immediately referenced player, iframe, and JavaScript resources.
 3. Looks for AzuraCast-style API and player endpoints, including references on a different hostname from the website.
-4. Checks candidate hosts using the public `/api/nowplaying` endpoint.
-5. Returns the verified server origin and a concise list of stations exposed by the API.
+4. Checks candidate hosts using the public `/api/nowplaying` endpoint, then falls back to the public live Now Playing SSE interface when a station shortcode can be established from the supplied page or player references.
+5. Returns the verified server origin and a concise list of stations exposed by either public interface.
 
 A stream URL by itself is not considered proof of an AzuraCast installation. If a stream is found but the API cannot be verified, the result is reported as unconfirmed. Station enumeration is supplementary; private stations are not exposed or probed.
 
@@ -87,7 +87,7 @@ The server only accepts HTTP(S) targets, rejects credentials in URLs, validates 
 
 - HTML and JavaScript inspection is static; it does not execute browser JavaScript or observe runtime network requests.
 - Only a bounded set of immediately referenced player resources is inspected.
-- The initial verifier expects the public AzuraCast `/api/nowplaying` endpoint. Installations that intentionally disable that endpoint may not be confirmed.
+- SSE fallback requires a station shortcode that can be inferred from the supplied public-player/listen URL or an inspected player reference. Installations that expose neither a public Now Playing API nor a usable public SSE subscription may not be confirmed.
 - It does not attempt to identify the physical origin behind a reverse proxy or CDN. The public server URL is the useful result for Dashboard configuration.
 
 The project is a Dashboard configuration helper, not a general-purpose radio directory or stream player.
