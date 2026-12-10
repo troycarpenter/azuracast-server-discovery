@@ -1,13 +1,26 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { isPublicIp, isPrivateIp, isAudioStreamResponse, tlsServername, summarizeSseEvent, requestOnce, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, requestSseWithAddressFallback } = require('../server');
+const { isPublicIp, isPrivateIp, preferIpv4Addresses, isAudioStreamResponse, tlsServername, summarizeSseEvent, requestOnce, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, requestSseWithAddressFallback } = require('../server');
 
 
 test('sets TLS SNI from the hostname but never from an IP address', () => {
   assert.equal(tlsServername('dash.cityfm.net'), 'dash.cityfm.net');
   assert.equal(tlsServername('2606:4700:3035::ac43:9e57'), undefined);
   assert.equal(tlsServername('[2606:4700:3035::ac43:9e57]'), undefined);
+});
+
+test('prefers IPv4 addresses while retaining IPv6 fallbacks', () => {
+  const input = [
+    { address: '2001:4860:4860::8888', family: 6 },
+    { address: '1.1.1.1', family: 4 },
+    { address: '2606:4700:4700::1111', family: 6 },
+    { address: '8.8.8.8', family: 4 }
+  ];
+  assert.deepEqual(preferIpv4Addresses(input), [input[1], input[3], input[0], input[2]]);
+  assert.deepEqual(preferIpv4Addresses([input[0], input[2]]), [input[0], input[2]]);
+  assert.deepEqual(preferIpv4Addresses([input[1], input[3]]), [input[1], input[3]]);
+  assert.deepEqual(input[0], { address: '2001:4860:4860::8888', family: 6 });
 });
 
 test('recognizes audio responses without mistaking HLS playlists for streams', () => {
