@@ -85,6 +85,20 @@ function tlsServername(hostname) {
   return net.isIP(normalized) ? undefined : normalized;
 }
 
+// Attach the error handler to the actual TLSSocket returned by the HTTPS agent.
+// ClientRequest's `socket` event can expose the pre-TLS socket; errors emitted by
+// the TLS wrapper otherwise escape as unhandled TLSSocket errors.
+function createPinnedHttpsAgent(onSocketError) {
+  const agent = new https.Agent({ keepAlive: false, maxSockets: 1 });
+  const createConnection = agent.createConnection.bind(agent);
+  agent.createConnection = (options, callback) => {
+    const socket = createConnection(options, callback);
+    socket.on('error', onSocketError);
+    return socket;
+  };
+  return agent;
+}
+
 function requestOnce(url, addresses) {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
@@ -97,7 +111,7 @@ function requestOnce(url, addresses) {
       port: url.port || undefined,
       path: url.pathname + url.search,
       method: 'GET',
-      agent: false,
+      agent: url.protocol === 'https:' ? createPinnedHttpsAgent(fail) : false,
       // Each request is pinned to one validated DNS result; do not race addresses.
       autoSelectFamily: false,
       headers: {
@@ -137,10 +151,6 @@ function requestOnce(url, addresses) {
         resolve({ status: response.statusCode || 0, headers: response.headers,
           body: Buffer.concat(chunks).toString('utf8'), isStream: false });
       });
-    });
-    req.on('socket', socket => {
-      // Keep this listener for the socket's full lifetime to contain late TLS errors.
-      socket.on('error', fail);
     });
     req.on('timeout', () => req.destroy(new Error('The remote server took too long to respond.')));
     req.on('error', fail);
@@ -382,7 +392,7 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       port: url.port || undefined,
       path: url.pathname + url.search,
       method: 'GET',
-      agent: false,
+      agent: url.protocol === 'https:' ? createPinnedHttpsAgent(handleSocketError) : false,
       // Each request is pinned to one validated DNS result; do not race addresses.
       autoSelectFamily: false,
       headers: {
@@ -466,19 +476,15 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       req.destroy();
       finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     }, REQUEST_TIMEOUT_MS);
-    req.on('socket', socket => {
-      const handleSocketError = error => {
-        if (settled) return;
-        settled = true;
-        if (overallTimeout) clearTimeout(overallTimeout);
-        trace(requestId, 'SSE verification socket error', {
-          shortcode, code: error.code || null, error: error.message
-        });
-        reject(error);
-      };
-      // Keep this listener for the socket's full lifetime to contain late TLS errors.
-      socket.on('error', handleSocketError);
-    });
+    const handleSocketError = error => {
+      if (settled) return;
+      settled = true;
+      if (overallTimeout) clearTimeout(overallTimeout);
+      trace(requestId, 'SSE verification socket error', {
+        shortcode, code: error.code || null, error: error.message
+      });
+      reject(error);
+    };
     req.on('timeout', () => {
       trace(requestId, 'SSE verification socket timed out', { shortcode, bytesReceived: totalBytes, eventCount });
       req.destroy();
