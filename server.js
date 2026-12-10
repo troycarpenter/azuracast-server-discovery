@@ -61,6 +61,13 @@ function isPublicIp(address) {
   return false;
 }
 
+function preferIpv4Addresses(addresses) {
+  // Prefer IPv4 where available because some hosts (including containers) have
+  // no usable IPv6 route. Keep IPv6 entries as fallbacks, preserving order
+  // within each address family.
+  return [...addresses].sort((a, b) => a.family - b.family);
+}
+
 async function resolvePublicAddresses(hostname, allowPrivateNetwork = false) {
   if (net.isIP(hostname)) {
     if (!isPublicIp(hostname) && !(allowPrivateNetwork && isPrivateIp(hostname))) throw new Error('Private or reserved network addresses are not allowed.');
@@ -70,7 +77,7 @@ async function resolvePublicAddresses(hostname, allowPrivateNetwork = false) {
   if (!addresses.length || addresses.some(item => !isPublicIp(item.address) && !(allowPrivateNetwork && isPrivateIp(item.address)))) {
     throw new Error('The hostname resolves to a private or reserved network address.');
   }
-  return addresses;
+  return preferIpv4Addresses(addresses);
 }
 
 function isAudioStreamResponse(url, headers = {}) {
@@ -918,6 +925,7 @@ if (require.main === module) {
 module.exports = {
   isPublicIp,
   isPrivateIp,
+  preferIpv4Addresses,
   isAudioStreamResponse,
   tlsServername,
   summarizeSseEvent,
