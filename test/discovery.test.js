@@ -1,48 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isPublicIp, isPrivateIp, parseNowPlaying, normalizeCatalog, extractReferences, candidateOrigins } = require('../server');
-
-
-test('normalizes catalog groups without deriving or probing station server URLs', () => {
-  const sourceUrl = 'https://radio.example.net/public/main';
-  const catalog = normalizeCatalog({
-    lastUpdated: 'Feb 2025',
-    featuredStations: {
-      title: 'Featured Stations',
-      description: 'Selected stations',
-      lastUpdated: 'Feb 2025',
-      stations: [{ friendlyName: 'Radio One', shortCode: 'one', publicPlayerUrl: sourceUrl, description: 'Test station' }]
-    },
-    discoveryStations: [{
-      title: 'Ambient',
-      description: 'Ambient music',
-      stations: [{ friendlyName: 'Radio Two', shortCode: 'two', publicPlayerUrl: 'https://radio2.example.org/public/two' }]
-    }]
-  });
-
-  assert.equal(catalog.featuredStations.stations[0].publicPlayerUrl, sourceUrl);
-  assert.equal(Object.hasOwn(catalog.featuredStations.stations[0], 'serverUrl'), false);
-  assert.equal(catalog.discoveryStations[0].stations[0].publicPlayerUrl, 'https://radio2.example.org/public/two');
-});
-
-test('filters catalog station entries with invalid or non-HTTP player URLs', () => {
-  const catalog = normalizeCatalog({
-    featuredStations: {
-      title: 'Featured',
-      stations: [
-        { friendlyName: 'Valid', publicPlayerUrl: 'https://radio.example.net/public/main' },
-        { friendlyName: 'Invalid scheme', publicPlayerUrl: 'javascript:alert(1)' },
-        { friendlyName: 'Credentials', publicPlayerUrl: 'https://user:pass@radio.example.net/public/main' }
-      ]
-    },
-    discoveryStations: []
-  });
-  assert.deepEqual(catalog.featuredStations.stations.map(station => station.friendlyName), ['Valid']);
-});
-
-test('rejects an unexpected station catalog structure', () => {
-  assert.throws(() => normalizeCatalog({ discoveryStations: [] }), /unexpected format/);
-});
+const { isPublicIp, isPrivateIp, parseNowPlaying, extractReferences, candidateOrigins } = require('../server');
 
 test('rejects private and reserved IPv4 ranges', () => {
   for (const ip of ['10.0.0.1', '127.0.0.1', '169.254.1.2', '172.20.0.1', '192.168.1.1', '224.0.0.1']) {

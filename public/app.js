@@ -94,7 +94,9 @@ function catalogGroups() {
 }
 
 function updateCatalogCategories() {
-  catalogCategory.replaceChildren(element('option', '', 'All categories'));
+  const allOption = element('option', '', 'All categories');
+  allOption.value = '';
+  catalogCategory.replaceChildren(allOption);
   catalogGroups().forEach((group, index) => {
     const option = document.createElement('option');
     option.value = String(index);
