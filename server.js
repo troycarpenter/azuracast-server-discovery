@@ -136,6 +136,10 @@ function requestOnce(url, addresses) {
           body: Buffer.concat(chunks).toString('utf8'), isStream: false });
       });
     });
+    req.on('socket', socket => {
+      socket.on('error', fail);
+      socket.once('close', () => socket.removeListener('error', fail));
+    });
     req.on('timeout', () => req.destroy(new Error('The remote server took too long to respond.')));
     req.on('error', fail);
     req.end();
@@ -231,7 +235,6 @@ function parseNowPlaying(payload) {
     const stationName = station?.name || station?.shortcode;
     const shortcode = String(station?.shortcode || '').trim();
     if (!station || typeof station !== 'object' || !stationName || !shortcode) return null;
-    if (station.is_public === false) return null;
     return {
       name: String(stationName).slice(0, 120),
       shortcode: shortcode.slice(0, 80),
@@ -324,7 +327,7 @@ function parseSseNowPlaying(payload, shortcode) {
     const nowPlaying = publication?.data?.np;
     const station = nowPlaying?.station;
     const actual = String(station?.shortcode || '').trim().toLowerCase();
-    if (!station || actual !== wanted || station.is_public === false) continue;
+    if (!station || actual !== wanted) continue;
     const stations = parseNowPlaying([nowPlaying]);
     if (stations?.length) return stations;
   }
@@ -459,6 +462,19 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       req.destroy();
       finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     }, REQUEST_TIMEOUT_MS);
+    req.on('socket', socket => {
+      const handleSocketError = error => {
+        if (settled) return;
+        settled = true;
+        if (overallTimeout) clearTimeout(overallTimeout);
+        trace(requestId, 'SSE verification socket error', {
+          shortcode, code: error.code || null, error: error.message
+        });
+        reject(error);
+      };
+      socket.on('error', handleSocketError);
+      socket.once('close', () => socket.removeListener('error', handleSocketError));
+    });
     req.on('timeout', () => {
       trace(requestId, 'SSE verification socket timed out', { shortcode, bytesReceived: totalBytes, eventCount });
       req.destroy();
