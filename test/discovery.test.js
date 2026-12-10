@@ -112,12 +112,15 @@ test('rejects local IPv6 and accepts a public IPv6 address', () => {
   assert.equal(isPublicIp('2001:4860:4860::8888'), true);
 });
 
-test('normalizes AzuraCast now-playing API results to public station summaries', () => {
+test('normalizes reachable AzuraCast stations regardless of directory visibility', () => {
   const stations = parseNowPlaying([
     { station: { name: 'Radio One', shortcode: 'one', is_public: true }, is_online: true },
-    { station: { name: 'Private', shortcode: 'private', is_public: false }, is_online: true }
+    { station: { name: 'CityFM', shortcode: 'cityfm', is_public: false }, is_online: true }
   ]);
-  assert.deepEqual(stations, [{ name: 'Radio One', shortcode: 'one', isOnline: true }]);
+  assert.deepEqual(stations, [
+    { name: 'Radio One', shortcode: 'one', isOnline: true },
+    { name: 'CityFM', shortcode: 'cityfm', isOnline: true }
+  ]);
 });
 
 test('recognizes player API URLs in markup and extracts their origin', () => {
@@ -254,7 +257,7 @@ test('parses a public AzuraCast SSE publication for the requested station', () =
   assert.equal(parseSseNowPlaying(payload, 'another-station'), null);
 });
 
-test('does not accept private stations from SSE publications', () => {
+test('accepts a publicly reachable SSE station hidden from the public directory', () => {
   const payload = {
     connect: {
       subs: {
@@ -271,7 +274,9 @@ test('does not accept private stations from SSE publications', () => {
       }
     }
   };
-  assert.equal(parseSseNowPlaying(payload, 'private'), null);
+  assert.deepEqual(parseSseNowPlaying(payload, 'private'), [
+    { name: 'Private Radio', shortcode: 'private', isOnline: true }
+  ]);
 });
 
 test('finds a separately configured API origin in a player bundle', () => {
