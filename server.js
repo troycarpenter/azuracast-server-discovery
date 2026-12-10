@@ -104,15 +104,6 @@ function requestOnce(url, addresses) {
     const transport = url.protocol === 'https:' ? https : http;
     let settled = false;
     const fail = error => { if (!settled) { settled = true; reject(error); } };
-    const handleSocketError = error => {
-      if (settled) return;
-      settled = true;
-      if (overallTimeout) clearTimeout(overallTimeout);
-      trace(requestId, 'SSE verification socket error', {
-        shortcode, code: error.code || null, error: error.message
-      });
-      reject(error);
-    };
     const options = {
       protocol: url.protocol,
       hostname: url.hostname,
@@ -393,6 +384,15 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
         if (stations?.length) return stations;
       }
       return null;
+    };
+    const handleSocketError = error => {
+      if (settled) return;
+      settled = true;
+      if (overallTimeout) clearTimeout(overallTimeout);
+      trace(requestId, 'SSE verification socket error', {
+        shortcode, code: error.code || null, error: error.message
+      });
+      reject(error);
     };
     const options = {
       protocol: url.protocol,
