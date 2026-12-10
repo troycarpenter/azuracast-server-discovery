@@ -45,7 +45,7 @@ test('summarizes SSE message shape without logging the full publication', () => 
   }), 'cityfm');
   assert.deepEqual(summary.topics, ['station:cityfm']);
   assert.equal(summary.publicationCount, 1);
-  assert.deepEqual(summary.publications[0].npKeys, ['station']);
+  assert.deepEqual(summary.publications[0].npKeys, ['station', 'now_playing']);
   assert.equal(summary.publications[0].shortcodeMatches, true);
 });
 
