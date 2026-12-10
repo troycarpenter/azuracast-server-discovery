@@ -53,14 +53,42 @@ function render(data) {
     const copy = element('button', 'copy-button', 'Copy URL');
     copy.type = 'button';
     copy.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(data.serverUrl);
-        copy.textContent = 'Copied';
-      } catch {
-        copy.textContent = 'Copy unavailable';
+      const legacyCopy = () => {
+        const textarea = document.createElement('textarea');
+        textarea.value = data.serverUrl;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        textarea.style.top = '0';
+        document.body.append(textarea);
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+
+        let copied = false;
+        try {
+          copied = document.execCommand('copy');
+        } catch {
+          copied = false;
+        } finally {
+          textarea.remove();
+        }
+
+        return copied;
+      };
+
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(data.serverUrl);
+          copied = true;
+        } catch {
+          // Fall back to the legacy copy method below.
+        }
       }
-    });
-    row.append(copy);
+
+      if (!copied) copied = legacyCopy();
+      copy.textContent = copied ? 'Copied' : 'Copy unavailable';
+    });    row.append(copy);
     card.append(row);
     card.append(element('p', 'meta', `${data.stationCount} publicly discoverable station${data.stationCount === 1 ? '' : 's'} found.`));
     if (data.stations.length) {
