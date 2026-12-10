@@ -228,11 +228,13 @@ function parseNowPlaying(payload) {
   if (data.length === 0) return null;
   const stations = data.map(item => {
     const station = item && (item.station || item);
-    if (!station || typeof station !== 'object' || !station.name || !station.shortcode) return null;
+    const stationName = station?.name || station?.shortcode;
+    const shortcode = String(station?.shortcode || '').trim();
+    if (!station || typeof station !== 'object' || !stationName || !shortcode) return null;
     if (station.is_public === false) return null;
     return {
-      name: String(station.name).slice(0, 120),
-      shortcode: String(station.shortcode).slice(0, 80),
+      name: String(stationName).slice(0, 120),
+      shortcode: shortcode.slice(0, 80),
       isOnline: Boolean(item.is_online ?? station.is_online)
     };
   }).filter(Boolean);
@@ -287,7 +289,11 @@ function summarizeSseEvent(payload, shortcode) {
     publications: publications.slice(0, 3).map(({ topic, publication }) => ({ topic,
       publicationKeys: Object.keys(publication || {}), dataKeys: Object.keys(publication?.data || {}),
       npKeys: Object.keys(publication?.data?.np || {}), stationKeys: Object.keys(publication?.data?.np?.station || {}),
-      shortcodeMatches: publication?.data?.np?.station?.shortcode === shortcode })) };
+      stationName: publication?.data?.np?.station?.name || null,
+      stationShortcode: publication?.data?.np?.station?.shortcode || null,
+      stationIsPublic: publication?.data?.np?.station?.is_public ?? null,
+      isOnline: publication?.data?.np?.is_online ?? publication?.data?.np?.station?.is_online ?? null,
+      shortcodeMatches: String(publication?.data?.np?.station?.shortcode || '').trim().toLowerCase() === String(shortcode).trim().toLowerCase() })) };
 }
 
 function parseSseNowPlaying(payload, shortcode) {
