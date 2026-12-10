@@ -481,14 +481,6 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       req.destroy();
       finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     });
-    req.on('error', error => {
-      if (!settled) {
-        settled = true;
-        if (overallTimeout) clearTimeout(overallTimeout);
-        trace(requestId, 'SSE verification request failed', { shortcode, error: error.message });
-        reject(error);
-      }
-    });
     req.end();
   });
 }
