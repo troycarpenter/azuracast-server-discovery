@@ -187,6 +187,50 @@ test('retries SSE verification against subsequent validated addresses', async ()
   ]);
 });
 
+test('parses subsequent Centrifugo channel publication events case-insensitively', () => {
+  const payload = {
+    channel: 'station:CityFM',
+    pub: {
+      data: {
+        np: {
+          station: { name: 'CityFM', shortcode: 'CityFM', is_public: true },
+          is_online: true
+        }
+      }
+    }
+  };
+  assert.deepEqual(parseSseNowPlaying(payload, 'cityfm'), [
+    { name: 'CityFM', shortcode: 'CityFM', isOnline: true }
+  ]);
+});
+
+test('retries ordinary pinned HTTPS requests after an unreachable address', async () => {
+  const addresses = [
+    { address: '2606:4700:3035::6815:528c', family: 6 },
+    { address: '104.21.82.140', family: 4 }
+  ];
+  const attempted = [];
+  const response = { status: 200, body: 'ok' };
+  const result = await require('../server').requestWithAddressFallback(
+    new URL('https://example.net/'),
+    addresses,
+    async (_url, pinned) => {
+      attempted.push(pinned[0].address);
+      if (pinned[0].family === 6) throw Object.assign(new Error('network unreachable'), { code: 'ENETUNREACH' });
+      return response;
+    }
+  );
+  assert.deepEqual(attempted, ['2606:4700:3035::6815:528c', '104.21.82.140']);
+  assert.equal(result, response);
+});
+
+test('handles a refused IPv6 socket as a rejected request rather than an uncaught socket error', async () => {
+  await assert.rejects(
+    requestOnce(new URL('http://[::1]:1/'), [{ address: '::1', family: 6 }]),
+    error => ['ECONNREFUSED', 'ENETUNREACH'].includes(error.code)
+  );
+});
+
 test('parses a public AzuraCast SSE publication for the requested station', () => {
   const payload = {
     connect: {
