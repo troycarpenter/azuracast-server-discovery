@@ -2,7 +2,7 @@
 
 # AzuraCast Server Discovery
 
-A small web utility for people who run the [AzuraCast Dashboard](https://github.com/troycarpenter/azuracast-dashboard). It accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the AzuraCast server base URL to use in the Dashboard configuration file. It is a configuration helper, not a public radio directory.
+A small web utility for people who run the [AzuraCast Dashboard](https://github.com/troycarpenter/azuracast-dashboard). It accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the AzuraCast server base URL to use in the Dashboard configuration file. It is a configuration helper, not a public radio directory. A separate Browse Stations tab displays listings from [OWCramer's AzuraCast Discovery API](https://github.com/OWCramer/AzuraCast-Discovery-API); those listings are suggestions, not verified installations.
 
 ## First-pass behavior
 
@@ -13,6 +13,12 @@ A small web utility for people who run the [AzuraCast Dashboard](https://github.
 5. Returns the verified server origin and a concise list of stations exposed by the API.
 
 A stream URL by itself is not considered proof of an AzuraCast installation. If a stream is found but the API cannot be verified, the result is reported as unconfirmed. Station enumeration is supplementary; private stations are not exposed or probed.
+
+## Community station catalog
+
+The Browse Stations tab retrieves the upstream JSON catalog from the AzuraCast Discovery API and caches it in memory for 30 minutes. Catalog loading only retrieves and validates that one JSON document. It does not resolve, derive server origins from, or contact any station URLs in the catalog.
+
+A station is analyzed only when the user selects **Verify station**. That action submits the catalog's original `publicPlayerUrl` to the same discovery workflow used by manually entered URLs, with the existing SSRF protections unchanged. There is no background or bulk station verification.
 
 ## Requirements
 

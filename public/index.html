@@ -17,23 +17,52 @@
       <p>Enter a station website, listening page, embedded player, or direct stream URL to find the server URL for your AzuraCast Dashboard configuration.</p>
     </header>
 
-    <section class="lookup panel" aria-labelledby="lookup-title">
-      <h2 id="lookup-title">Station or player URL</h2>
-      <form id="discover-form">
-        <label class="sr-only" for="station-url">Website, player, or stream URL</label>
-        <div class="input-row">
-          <input id="station-url" name="url" type="url" placeholder="https://example.com/listen" autocomplete="url" required>
-          <button id="discover-button" type="submit">Find server</button>
-        </div>
-        <label class="private-network-option" for="allow-private-network">
-          <input id="allow-private-network" name="allowPrivateNetwork" type="checkbox">
-          Allow private LAN addresses (testing only)
-        </label>
-      </form>
-      <p class="hint">The lookup is read-only. It does not connect to or play the audio stream. Leave private-network access unchecked unless you are testing a server on your own LAN.</p>
+    <nav class="tabs" role="tablist" aria-label="Discovery options">
+      <button id="tab-discover" class="tab-button active" type="button" role="tab" aria-selected="true" aria-controls="panel-discover">Discover a station</button>
+      <button id="tab-catalog" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="panel-catalog">Browse stations</button>
+    </nav>
+
+    <section id="panel-discover" role="tabpanel" aria-labelledby="tab-discover">
+      <section class="lookup panel" aria-labelledby="lookup-title">
+        <h2 id="lookup-title">Station or player URL</h2>
+        <form id="discover-form">
+          <label class="sr-only" for="station-url">Website, player, or stream URL</label>
+          <div class="input-row">
+            <input id="station-url" name="url" type="url" placeholder="https://example.com/listen" autocomplete="url" required>
+            <button id="discover-button" type="submit">Find server</button>
+          </div>
+          <label class="private-network-option" for="allow-private-network">
+            <input id="allow-private-network" name="allowPrivateNetwork" type="checkbox">
+            Allow private LAN addresses (testing only)
+          </label>
+        </form>
+        <p class="hint">The lookup is read-only. It does not connect to or play the audio stream. Leave private-network access unchecked unless you are testing a server on your own LAN.</p>
+      </section>
+      <section id="result" class="result" aria-live="polite" hidden></section>
     </section>
 
-    <section id="result" class="result" aria-live="polite" hidden></section>
+    <section id="panel-catalog" role="tabpanel" aria-labelledby="tab-catalog" hidden>
+      <section class="catalog-panel panel" aria-labelledby="catalog-title">
+        <div class="catalog-topline">
+          <div>
+            <h2 id="catalog-title">Community station catalog</h2>
+            <p class="hint">Browse stations listed by the AzuraCast Discovery API. Catalog entries are not verified until you choose Verify station.</p>
+          </div>
+          <button id="catalog-refresh" class="secondary-button" type="button">Refresh catalog</button>
+        </div>
+        <div class="catalog-filters">
+          <label class="sr-only" for="catalog-search">Search stations</label>
+          <input id="catalog-search" type="search" placeholder="Search by station, description, or URL">
+          <label class="sr-only" for="catalog-category">Filter by category</label>
+          <select id="catalog-category">
+            <option value="">All categories</option>
+          </select>
+        </div>
+        <p id="catalog-meta" class="catalog-meta" aria-live="polite">Open this tab to load the station catalog.</p>
+        <div id="catalog-results" class="catalog-results"></div>
+        <p class="catalog-attribution">Catalog source: <a href="https://github.com/OWCramer/AzuraCast-Discovery-API" target="_blank" rel="noopener noreferrer">OWCramer's AzuraCast Discovery API</a>.</p>
+      </section>
+    </section>
 
     <footer>
       <span><a href="https://github.com/troycarpenter/azuracast-server-discovery" target="_blank" rel="noopener noreferrer">AzuraCast Server Discovery on GitHub</a></span>
