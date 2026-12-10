@@ -98,6 +98,8 @@ function requestOnce(url, addresses) {
       path: url.pathname + url.search,
       method: 'GET',
       agent: false,
+      // Each request is pinned to one validated DNS result; do not race addresses.
+      autoSelectFamily: false,
       headers: {
         'user-agent': 'AzuraCast-Server-Discovery/0.1 (+public endpoint inspection)',
         accept: 'text/html,application/json,application/javascript,text/plain;q=0.9,*/*;q=0.5',
@@ -137,8 +139,8 @@ function requestOnce(url, addresses) {
       });
     });
     req.on('socket', socket => {
+      // Keep this listener for the socket's full lifetime to contain late TLS errors.
       socket.on('error', fail);
-      socket.once('close', () => socket.removeListener('error', fail));
     });
     req.on('timeout', () => req.destroy(new Error('The remote server took too long to respond.')));
     req.on('error', fail);
@@ -381,6 +383,8 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       path: url.pathname + url.search,
       method: 'GET',
       agent: false,
+      // Each request is pinned to one validated DNS result; do not race addresses.
+      autoSelectFamily: false,
       headers: {
         'user-agent': 'AzuraCast-Server-Discovery/0.1 (+public endpoint inspection)',
         accept: 'text/event-stream',
@@ -472,8 +476,8 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
         });
         reject(error);
       };
+      // Keep this listener for the socket's full lifetime to contain late TLS errors.
       socket.on('error', handleSocketError);
-      socket.once('close', () => socket.removeListener('error', handleSocketError));
     });
     req.on('timeout', () => {
       trace(requestId, 'SSE verification socket timed out', { shortcode, bytesReceived: totalBytes, eventCount });
