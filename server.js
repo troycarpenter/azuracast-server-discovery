@@ -97,6 +97,7 @@ function requestOnce(url, addresses) {
       port: url.port || undefined,
       path: url.pathname + url.search,
       method: 'GET',
+      agent: false,
       headers: {
         'user-agent': 'AzuraCast-Server-Discovery/0.1 (+public endpoint inspection)',
         accept: 'text/html,application/json,application/javascript,text/plain;q=0.9,*/*;q=0.5',
@@ -135,11 +136,24 @@ function requestOnce(url, addresses) {
           body: Buffer.concat(chunks).toString('utf8'), isStream: false });
       });
     });
-    req.on('socket', socket => socket.on('error', fail));
     req.on('timeout', () => req.destroy(new Error('The remote server took too long to respond.')));
     req.on('error', fail);
     req.end();
   });
+}
+
+async function requestWithAddressFallback(url, addresses, requestFn = requestOnce) {
+  let lastError = null;
+  for (const address of addresses) {
+    try {
+      // Pin each attempt to one already-validated address. This avoids Node selecting
+      // an unreachable IPv6 route and prevents a failed address from masking IPv4.
+      return await requestFn(url, [address]);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error('No validated address could be reached.');
 }
 
 async function safeGet(input, redirects = 0, allowPrivateNetwork = false) {
@@ -148,7 +162,7 @@ async function safeGet(input, redirects = 0, allowPrivateNetwork = false) {
   if (url.username || url.password) throw new Error('URLs containing credentials are not allowed.');
   if (redirects > MAX_REDIRECTS) throw new Error('Too many redirects.');
   const addresses = await resolvePublicAddresses(url.hostname, allowPrivateNetwork);
-  const response = await requestOnce(url, addresses);
+  const response = await requestWithAddressFallback(url, addresses);
   if ([301, 302, 303, 307, 308].includes(response.status) && response.headers.location) {
     const next = new URL(response.headers.location, url);
     return safeGet(next, redirects + 1, allowPrivateNetwork);
@@ -281,13 +295,30 @@ function parseSseNowPlaying(payload, shortcode) {
   if (typeof data === 'string') {
     try { data = JSON.parse(data); } catch { return null; }
   }
-  const topic = 'station:' + shortcode;
-  const publications = data?.connect?.subs?.[topic]?.publications;
-  if (!Array.isArray(publications)) return null;
+  const wanted = String(shortcode || '').trim().toLowerCase();
+  if (!wanted || !data || typeof data !== 'object') return null;
+
+  // AzuraCast may include the current publication in the initial connect response,
+  // then deliver updates as ordinary Centrifugo { channel, pub } messages.
+  const publications = [];
+  const subs = data?.connect?.subs || data?.subs || {};
+  for (const [topic, subscription] of Object.entries(subs)) {
+    if (topic.toLowerCase() !== 'station:' + wanted) continue;
+    if (Array.isArray(subscription?.publications)) publications.push(...subscription.publications);
+  }
+  if (typeof data.channel === 'string' &&
+      data.channel.toLowerCase() === 'station:' + wanted && data.pub) {
+    publications.push(data.pub);
+  }
+  // Some proxies/wrappers expose the publication directly rather than in a
+  // connect.subs or channel envelope.
+  if (data.data?.np) publications.push(data);
+
   for (const publication of publications) {
     const nowPlaying = publication?.data?.np;
     const station = nowPlaying?.station;
-    if (!station || station.shortcode !== shortcode || station.is_public === false) continue;
+    const actual = String(station?.shortcode || '').trim().toLowerCase();
+    if (!station || actual !== wanted || station.is_public === false) continue;
     const stations = parseNowPlaying([nowPlaying]);
     if (stations?.length) return stations;
   }
@@ -340,6 +371,7 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       port: url.port || undefined,
       path: url.pathname + url.search,
       method: 'GET',
+      agent: false,
       headers: {
         'user-agent': 'AzuraCast-Server-Discovery/0.1 (+public endpoint inspection)',
         accept: 'text/event-stream',
@@ -421,14 +453,6 @@ function requestSseOnce(url, addresses, shortcode, requestId = 'unknown') {
       req.destroy();
       finish({ failure: 'timeout', bytesReceived: totalBytes, eventCount });
     }, REQUEST_TIMEOUT_MS);
-    req.on('socket', socket => socket.on('error', error => {
-      if (!settled) {
-        trace(requestId, 'SSE verification socket error', { shortcode, code: error.code || null, error: error.message });
-        settled = true;
-        if (overallTimeout) clearTimeout(overallTimeout);
-        reject(error);
-      }
-    }));
     req.on('timeout', () => {
       trace(requestId, 'SSE verification socket timed out', { shortcode, bytesReceived: totalBytes, eventCount });
       req.destroy();
@@ -847,6 +871,7 @@ module.exports = {
   tlsServername,
   summarizeSseEvent,
   requestOnce,
+  requestWithAddressFallback,
   parseNowPlaying,
   parseSseNowPlaying,
   requestSseWithAddressFallback,
