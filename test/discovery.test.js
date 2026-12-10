@@ -30,7 +30,7 @@ test('does not buffer an audio stream response body', async t => {
   ]);
   assert.equal(response.isStream, true);
   assert.equal(response.body, '');
-  assert.match(response.contentType, /^audio\\/mpeg/i);
+  assert.equal(response.contentType.toLowerCase().startsWith('audio/mpeg'), true);
 });
 
 test('summarizes SSE message shape without logging the full publication', () => {
