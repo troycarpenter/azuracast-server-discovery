@@ -4,7 +4,7 @@
 
 A small web utility for people who run the [AzuraCast Dashboard](https://github.com/troycarpenter/azuracast-dashboard). It accepts a station website, listening page, embedded player URL, or direct stream URL and attempts to identify the AzuraCast server base URL to use in the Dashboard configuration file. It is a configuration helper, not a public radio directory. A separate Browse Stations tab displays listings from [OWCramer's AzuraCast Discovery API](https://github.com/OWCramer/AzuraCast-Discovery-API); those listings are suggestions, not verified installations.
 
-## First-pass behavior
+## How discovery works
 
 1. Fetches the supplied page.
 2. Inspects immediately referenced player, iframe, and JavaScript resources.
