@@ -846,6 +846,7 @@ module.exports = {
   isAudioStreamResponse,
   tlsServername,
   summarizeSseEvent,
+  requestOnce,
   parseNowPlaying,
   parseSseNowPlaying,
   requestSseWithAddressFallback,
