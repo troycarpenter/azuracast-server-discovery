@@ -1,7 +1,53 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isPublicIp, isPrivateIp, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, requestSseWithAddressFallback } = require('../server');
+const http = require('node:http');
+const { isPublicIp, isPrivateIp, isAudioStreamResponse, tlsServername, summarizeSseEvent, requestOnce, parseNowPlaying, parseSseNowPlaying, extractStationShortcodes, normalizeCatalog, extractReferences, candidateOrigins, requestSseWithAddressFallback } = require('../server');
 
+
+test('sets TLS SNI from the hostname but never from an IP address', () => {
+  assert.equal(tlsServername('dash.cityfm.net'), 'dash.cityfm.net');
+  assert.equal(tlsServername('2606:4700:3035::ac43:9e57'), undefined);
+  assert.equal(tlsServername('[2606:4700:3035::ac43:9e57]'), undefined);
+});
+
+test('recognizes audio responses without mistaking HLS playlists for streams', () => {
+  assert.equal(isAudioStreamResponse(new URL('https://stream.example.net/'), { 'content-type': 'audio/mpeg' }), true);
+  assert.equal(isAudioStreamResponse(new URL('https://stream.example.net/live.mp3'), { 'content-type': 'application/octet-stream' }), true);
+  assert.equal(isAudioStreamResponse(new URL('https://stream.example.net/live.m3u8'), { 'content-type': 'application/vnd.apple.mpegurl' }), false);
+  assert.equal(isAudioStreamResponse(new URL('https://station.example.net/'), { 'content-type': 'text/html' }), false);
+});
+
+test('does not buffer an audio stream response body', async t => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'audio/mpeg' });
+    res.write(Buffer.alloc(1024 * 1024));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const address = server.address();
+  const response = await requestOnce(new URL(`http://127.0.0.1:${address.port}/`), [
+    { address: '127.0.0.1', family: 4 }
+  ]);
+  assert.equal(response.isStream, true);
+  assert.equal(response.body, '');
+  assert.match(response.contentType, /^audio\\/mpeg/i);
+});
+
+test('summarizes SSE message shape without logging the full publication', () => {
+  const summary = summarizeSseEvent(JSON.stringify({
+    connect: {
+      subs: {
+        'station:cityfm': {
+          publications: [{ data: { np: { station: { name: 'CityFM', shortcode: 'cityfm' }, now_playing: {} } } }]
+        }
+      }
+    }
+  }), 'cityfm');
+  assert.deepEqual(summary.topics, ['station:cityfm']);
+  assert.equal(summary.publicationCount, 1);
+  assert.deepEqual(summary.publications[0].npKeys, ['station']);
+  assert.equal(summary.publications[0].shortcodeMatches, true);
+});
 
 test('normalizes catalog groups without deriving or probing station server URLs', () => {
   const sourceUrl = 'https://radio.example.net/public/main';
