@@ -154,12 +154,33 @@ function requestOnce(url, addresses) {
   });
 }
 
+function probeIpv6Route(address, port) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: address.address, port, family: 6 });
+    let settled = false;
+    const finish = error => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      if (error) reject(error);
+      else resolve();
+    };
+    socket.once('connect', () => finish());
+    socket.once('error', finish);
+    socket.setTimeout(2000, () => finish(new Error('IPv6 connection probe timed out.')));
+  });
+}
+
 async function requestWithAddressFallback(url, addresses, requestFn = requestOnce) {
   let lastError = null;
   for (const address of addresses) {
     try {
-      // Pin each attempt to one already-validated address. This avoids Node selecting
-      // an unreachable IPv6 route and prevents a failed address from masking IPv4.
+      // Probe IPv6 with a plain TCP socket first. On hosts without an IPv6 route,
+      // Node's HTTPS/TLS socket can emit ENETUNREACH outside ClientRequest's error
+      // path. A raw net.Socket has a normal, catchable error lifecycle.
+      if (requestFn === requestOnce && address.family === 6) {
+        await probeIpv6Route(address, Number(url.port || (url.protocol === 'https:' ? 443 : 80)));
+      }
       return await requestFn(url, [address]);
     } catch (error) {
       lastError = error;
@@ -503,6 +524,9 @@ async function requestSseWithAddressFallback(url, addresses, shortcode, requestI
       shortcode, address: address.address, family: address.family
     });
     try {
+      if (requestFn === requestSseOnce && address.family === 6) {
+        await probeIpv6Route(address, Number(url.port || (url.protocol === 'https:' ? 443 : 80)));
+      }
       const response = await requestFn(url, [address], shortcode, requestId);
       if (response?.stations?.length || response?.location) return response;
       lastResponse = response || lastResponse;
